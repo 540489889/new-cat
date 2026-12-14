@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/pet/pet_state.dart';
+import '../../core/router/app_router.dart';
 import '../../shared/widgets/pet_header_row.dart';
 import 'ai_daily_detail_page.dart';
 
@@ -242,11 +243,22 @@ class _HomePageState extends State<HomePage>
                             padding: EdgeInsets.only(bottom: bottomInset + 76),
                             child: const Column(
                               children: [
-                                _AiDailySummary(),
+                                // 与上方吸顶标题条留出间距，避免卡片顶边贴死
                                 SizedBox(height: 12),
-                                _AgentDynamicCard(),
+                                // AI 日报摘要卡：与下方内容一致，左右各留 12
+                                Padding(
+                                  padding:
+                                      EdgeInsets.symmetric(horizontal: 12),
+                                  child: _AiDailySummary(),
+                                ),
                                 SizedBox(height: 12),
-                                _TimelineCard(),
+                                // 日报下方的内容左右留白，避免贴屏幕边缘；
+                                // Agent 动态 / 时间线动态改为同卡内 tab 切换
+                                Padding(
+                                  padding:
+                                      EdgeInsets.symmetric(horizontal: 12),
+                                  child: _ActivityCard(),
+                                ),
                               ],
                             ),
                           ),
@@ -318,7 +330,13 @@ class _HomePageState extends State<HomePage>
               left: 16,
               right: 16,
               bottom: bottomInset + 8,
-              child: const _AiBar(),
+              // 点击浮条进入 AI 对话（语音暂未接入，整条作为入口）
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRoutes.aiChat),
+                child: const _AiBar(),
+              ),
             ),
             // 视频全屏时，内容列表被推到屏幕外：把 AI 日报与最新一条 Agent 动态
             // 压成一张小卡贴在视频上，点一下即退出全屏回看完整内容
@@ -1405,10 +1423,10 @@ class _AiDailySummary extends StatelessWidget {
     const tags = ['饮食正常', '活动充足', '健康稳定'];
 
     return Container(
-      // 顶部直角与标题条拼成一张，底部保留圆角收口
+      // 已与标题条脱开，四边统一圆角
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
+        borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.04),
@@ -1535,12 +1553,122 @@ typedef _AgentData = ({
   String? primary,
 });
 
+/// 「Agent 动态 / 时间线动态」切换卡：
+/// 顶部两个文字 tab（选中项深色加粗 + 下方微笑弧指示），下方切换对应列表。
+class _ActivityCard extends StatefulWidget {
+  const _ActivityCard();
+
+  @override
+  State<_ActivityCard> createState() => _ActivityCardState();
+}
+
+class _ActivityCardState extends State<_ActivityCard> {
+  static const Color _activeColor = Color(0xFF6E4C5A);
+  static const Color _inactiveColor = Color(0xFFA8A0A6);
+
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _tab('Agent动态', 0),
+              const SizedBox(width: 24),
+              _tab('时间线动态', 1),
+            ],
+          ),
+          const SizedBox(height: 12),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            child: _index == 0
+                ? const _AgentDynamicList(key: ValueKey('agent'))
+                : const _TimelineDynamicList(key: ValueKey('timeline')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tab(String label, int index) {
+    final active = _index == index;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: active ? null : () => setState(() => _index = index),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active ? _activeColor : _inactiveColor,
+            ),
+          ),
+          const SizedBox(height: 3),
+          // 选中态的短弧，未选中时留同样高度保持文字基线一致
+          SizedBox(
+            width: 26,
+            height: 6,
+            child: active
+                ? const CustomPaint(
+                    painter: _SmileArcPainter(color: _activeColor),
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// tab 选中态下方的「微笑弧」下划线
+class _SmileArcPainter extends CustomPainter {
+  const _SmileArcPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    final path = Path()
+      ..moveTo(1, 1)
+      ..quadraticBezierTo(size.width / 2, size.height + 2, size.width - 1, 1);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SmileArcPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 /// Agent 动态板块：展示智能体推送的消息流（健康守护/饮水提醒/行为观察/饮食管理）。
 /// 数据当前为本地 mock，后续接入后端 Agent 推送接口后替换即可。
-class _AgentDynamicCard extends StatelessWidget {
-  const _AgentDynamicCard();
-
-  static const Color _titleColor = Color(0xFF3D2E33);
+class _AgentDynamicList extends StatelessWidget {
+  const _AgentDynamicList({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -1591,44 +1719,14 @@ class _AgentDynamicCard extends StatelessWidget {
       ),
     ];
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(0, 0, 0, 0),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
+    // 只负责列表内容，外框与 tab 头由 [_ActivityCard] 提供
+    return Column(
+      children: [
+        for (int i = 0; i < blocks.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _AgentBlock(data: blocks[i]),
         ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 板块标题（在白色卡片内）
-          const Text(
-            'Agent 动态',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: _titleColor,
-            ),
-          ),
-          const SizedBox(height: 10),
-          // 消息块：浅色圆角小卡，块间留缝
-          Column(
-            children: [
-              for (int i = 0; i < blocks.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _AgentBlock(data: blocks[i]),
-              ],
-            ],
-          ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -1856,10 +1954,8 @@ class _TimelineData {
 /// 时间线动态板块：按时间顺序展示设备/智能体的行为记录
 /// （环形圆点 + 虚线时间轴；时间行/图标标题行/描述/照片与视频缩略图）。
 /// 数据当前为本地 mock，后续接入后端时间轴接口后替换即可。
-class _TimelineCard extends StatelessWidget {
-  const _TimelineCard();
-
-  static const Color _titleColor = Color(0xFF3D2E33);
+class _TimelineDynamicList extends StatelessWidget {
+  const _TimelineDynamicList({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -1892,41 +1988,12 @@ class _TimelineCard extends StatelessWidget {
       ),
     ];
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(0, 0, 0, 0),
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 板块标题（在白色卡片内）
-          const Text(
-            '时间线动态',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: _titleColor,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Column(
-            children: [
-              for (int i = 0; i < items.length; i++)
-                _TimelineItem(data: items[i], last: i == items.length - 1),
-            ],
-          ),
-        ],
-      ),
+    // 只负责列表内容，外框与 tab 头由 [_ActivityCard] 提供
+    return Column(
+      children: [
+        for (int i = 0; i < items.length; i++)
+          _TimelineItem(data: items[i], last: i == items.length - 1),
+      ],
     );
   }
 }

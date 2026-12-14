@@ -52,12 +52,15 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    // 底部悬浮胶囊间距：iPhone 安全区（Home Indicator 约 34px）全部留出会显得
-    // 间距过大，这里只保留少量间隙让胶囊贴近屏幕底部；无安全区的设备保留 12px。
+    // 底部悬浮胶囊间距：要压住系统手势条/导航条。
+    // 注意有些机型（手势导航 + edge-to-edge）上报的安全区为 0，
+    // 只按安全区算会让胶囊贴着屏幕底边，所以上下都设了保底值。
+    // 有安全区：比安全区少留 6（贴着安全区上沿），并夹在 16~34；
+    // 无安全区：固定 20，避免离底边太近。
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final bottomGap = bottomInset > 0
-        ? (bottomInset - 24).clamp(6.0, 20.0)
-        : 12.0;
+        ? (bottomInset - 6).clamp(16.0, 34.0)
+        : 20.0;
 
     final radius = BorderRadius.circular(_barHeight / 2);
 

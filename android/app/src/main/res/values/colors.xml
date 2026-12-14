@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动图底色（取自 assets/images/start.png 顶部色，用于图片未加载前的窗口填充） -->
+    <color name="splash_bg">#A58B96</color>
+</resources>

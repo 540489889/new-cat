@@ -302,12 +302,13 @@ class AuthService extends ChangeNotifier {
   }
 
   /// 发送短信验证码。
-  static Future<AuthResult> sendSmsCode(String mobile) async {
+  /// [flag] 用于区分业务场景，忘记密码传 `forget`（登录注册不传）。
+  static Future<AuthResult> sendSmsCode(String mobile, {String? flag}) async {
     try {
       final base = Uri.parse(ApiConfig.baseUrl);
       final uri = base.replace(
         path: '/auth/app/login/smscode',
-        queryParameters: {'mobile': mobile},
+        queryParameters: {'mobile': mobile, 'flag': ?flag},
       );
       final response = await http
           .post(uri, headers: _jsonHeaders)
@@ -361,6 +362,76 @@ class AuthService extends ChangeNotifier {
       return LoginResult.fail(body['msg'] ?? '登录失败');
     } catch (e) {
       return LoginResult.fail('网络异常：$e');
+    }
+  }
+
+  /// 手机号 + 密码登录。
+  /// 与 [loginByMobileCode] 共用同一套响应结构与登记录入逻辑，只是凭据不同。
+  Future<LoginResult> loginByPassword(String mobile, String password) async {
+    try {
+      final uri = Uri.parse('${ApiConfig.baseUrl}/auth/app/login/password');
+      final response = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({'mobile': mobile, 'password': password}),
+          )
+          .timeout(const Duration(seconds: ApiConfig.connectTimeout));
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200 && _isSuccess(body['code'])) {
+        final data = body['data'] as Map<String, dynamic>?;
+        if (data != null) {
+          final result = LoginResult.ok(
+            accessToken: data['access_token'] as String? ?? '',
+            refreshToken: data['refresh_token'] as String? ?? '',
+            expiresIn: _toInt(data['expires_in']) ?? 1800,
+            userInfo: data['memberInfo'] as Map<String, dynamic>?,
+          );
+          await _persistToken(
+            result.accessToken!,
+            result.refreshToken!,
+            expiresIn: result.expiresIn ?? 1800,
+          );
+          final info = result.userInfo;
+          if (info != null && info.isNotEmpty) {
+            await saveUserInfo(info);
+          }
+          _loggedIn = true;
+          notifyListeners();
+          return result;
+        }
+      }
+      return LoginResult.fail(body['msg'] ?? '手机号或密码错误');
+    } catch (e) {
+      return LoginResult.fail('网络异常：$e');
+    }
+  }
+
+  /// 忘记密码：短信验证码校验通过后重置新密码。
+  /// 接口：POST /auth/app/login/forgetPassword，body {mobile, code, pwd}
+  /// 验证码需用 sendSmsCode(mobile, flag: 'forget') 获取。
+  Future<AuthResult> forgetPassword({
+    required String mobile,
+    required String code,
+    required String pwd,
+  }) async {
+    try {
+      final uri =
+          Uri.parse('${ApiConfig.baseUrl}/auth/app/login/forgetPassword');
+      final response = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({'mobile': mobile, 'code': code, 'pwd': pwd}),
+          )
+          .timeout(const Duration(seconds: ApiConfig.connectTimeout));
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200 && _isSuccess(body['code'])) {
+        return AuthResult.ok(body['msg']?.toString() ?? '密码重置成功');
+      }
+      return AuthResult.fail(body['msg']?.toString() ?? '密码重置失败');
+    } catch (e) {
+      return AuthResult.fail('网络异常：$e');
     }
   }
 

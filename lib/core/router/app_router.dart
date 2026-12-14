@@ -1,13 +1,19 @@
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
+import '../../features/ai/ai_chat_page.dart';
 import '../../features/components/components_page.dart';
+import '../../config/api_config.dart';
 import '../../features/family/family_edit_page.dart';
 import '../../features/family/family_page.dart';
+import '../../features/legal/legal_page.dart';
 import '../../features/login/bind_mobile_page.dart';
+import '../../features/login/forget_password_page.dart';
 import '../../features/demo/demo_detail_page.dart';
 import '../../features/member/about_us_page.dart';
+import '../../features/member/change_password_page.dart';
 import '../../features/member/feedback_page.dart';
 import '../../features/member/news_page.dart';
+import '../../features/member/subscribe_page.dart';
 import '../../features/member/notification_settings_page.dart';
 import '../../features/member/user_profile_page.dart';
 import '../../features/pet/highlights_page.dart';
@@ -36,6 +42,7 @@ class AppRoutes {
 
   static const String root = '/';
   static const String bindMobile = '/login/bind-mobile';
+  static const String forgetPassword = '/login/forget-password';
   static const String demoDetail = '/demo/detail';
   static const String components = '/components';
   static const String petDetail = '/pet/detail';
@@ -50,8 +57,14 @@ class AppRoutes {
   static const String highlights = '/pet/highlights';
   static const String settings = '/settings';
   static const String userProfile = '/member/profile';
+  static const String changePassword = '/member/change-password';
+  static const String subscribe = '/member/subscribe';
+  static const String aiChat = '/ai/chat';
   static const String noticeSettings = '/member/notice-settings';
   static const String aboutUs = '/member/about';
+  static const String userAgreement = '/member/agreement';
+  static const String privacyPolicy = '/member/privacy';
+  static const String companyInfo = '/member/company';
   static const String news = '/member/news';
   static const String feedback = '/member/feedback';
   static const String service = '/member/service';
@@ -81,6 +94,15 @@ class AppRouter {
         // (pop(true))，泛型不匹配会在 pushNamed 内部 cast 时崩溃。
         return MaterialPageRoute<bool>(
           builder: (_) => BindMobilePage(cacheKey: cacheKey),
+          settings: settings,
+        );
+      case AppRoutes.forgetPassword:
+        // arguments: String? 手机号（登录页已输入的号码，用于预填）
+        return MaterialPageRoute<String>(
+          builder: (_) => ForgetPasswordPage(
+            initialMobile:
+                settings.arguments is String ? settings.arguments! as String : null,
+          ),
           settings: settings,
         );
       case AppRoutes.demoDetail:
@@ -186,6 +208,26 @@ class AppRouter {
           builder: (_) => const UserProfilePage(),
           settings: settings,
         );
+      case AppRoutes.aiChat:
+        return MaterialPageRoute(
+          builder: (_) => const AiChatPage(),
+          settings: settings,
+        );
+      case AppRoutes.subscribe:
+        return MaterialPageRoute(
+          builder: (_) => const SubscribePage(),
+          settings: settings,
+        );
+      case AppRoutes.changePassword:
+        // arguments: String 当前登录账号手机号（发送验证码用）
+        return MaterialPageRoute<String>(
+          builder: (_) => ChangePasswordPage(
+            mobile: settings.arguments is String
+                ? settings.arguments! as String
+                : '',
+          ),
+          settings: settings,
+        );
       case AppRoutes.noticeSettings:
         return MaterialPageRoute(
           builder: (_) => const NotificationSettingsPage(),
@@ -194,6 +236,30 @@ class AppRouter {
       case AppRoutes.aboutUs:
         return MaterialPageRoute(
           builder: (_) => const AboutUsPage(),
+          settings: settings,
+        );
+      case AppRoutes.userAgreement:
+        return MaterialPageRoute(
+          builder: (_) => const LegalPage(
+            title: '用户协议',
+            url: ApiConfig.userAgreementUrl,
+          ),
+          settings: settings,
+        );
+      case AppRoutes.privacyPolicy:
+        return MaterialPageRoute(
+          builder: (_) => const LegalPage(
+            title: '隐私政策',
+            url: ApiConfig.privacyUrl,
+          ),
+          settings: settings,
+        );
+      case AppRoutes.companyInfo:
+        return MaterialPageRoute(
+          builder: (_) => const LegalPage(
+            title: '公司信息',
+            url: ApiConfig.companyUrl,
+          ),
           settings: settings,
         );
       case AppRoutes.news:

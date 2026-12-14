@@ -8,7 +8,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:wechat_bridge/wechat_bridge.dart';
 
 import '../../config/api_config.dart';
@@ -16,6 +15,7 @@ import '../../core/auth/auth_gate.dart'
     show registerWechatCallback, unregisterWechatCallback;
 import '../../core/auth/auth_service.dart';
 import '../../core/router/app_router.dart';
+import '../../features/legal/legal_page.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 登录页：设备支持一键登录时，进入页面即自动拉起阿里云 AliAuth 的
@@ -61,11 +61,16 @@ class _LoginPageState extends State<LoginPage> {
   static const String _iosSk =
       'UVPdnrl0/TshSU81f/ttUi9NPe2juqKl6820ufMR/3F96IVmhX7U5onkMxO5Lp5z29CFfDZkMvRVXzyRjj+TGsfEs56+LVAAFOFrUQ4nLqcn2cmntgSR4WvNMVf/JbxeZLuwEck3uI6A7foHfUqtndlpdRZTMJA/DgTMhue+TeEtzMwdqCpk54w9tP7ysUfm4Wo+s/g48UBAj29G3KltyF+AjC5x11spdtPsoJQwr9rEs/F8AVAKI1pTms22qibv';
 
-  // 验证码登录表单
+  // 登录表单（手机号两种方式共用）
   final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
+  final _passwordController = TextEditingController();
   Timer? _countdownTimer;
   int _countdown = 0;
+
+  /// 当前登录方式：验证码 / 手机号 + 密码
+  _LoginMode _mode = _LoginMode.code;
+  bool _obscurePassword = true;
 
   @override
   void initState() {
@@ -125,6 +130,7 @@ class _LoginPageState extends State<LoginPage> {
     _countdownTimer?.cancel();
     _phoneController.dispose();
     _codeController.dispose();
+    _passwordController.dispose();
     for (final recognizer in _recognizers) {
       recognizer.dispose();
     }
@@ -361,6 +367,7 @@ class _LoginPageState extends State<LoginPage> {
       RegExp(r'^1\d{10}$').hasMatch(_phoneController.text.trim());
   bool get _codeValid =>
       RegExp(r'^\d{4,6}$').hasMatch(_codeController.text.trim());
+  bool get _passwordValid => _passwordController.text.trim().length >= 6;
 
   void _ensureAgreed(VoidCallback submit) {
     if (_agreed) {
@@ -388,6 +395,43 @@ class _LoginPageState extends State<LoginPage> {
         TToast.showText(res.message, context: context);
       }
     });
+  }
+
+  Future<void> _submitPassword() async {
+    if (_submitting) return;
+    if (!_phoneValid || !_passwordValid) {
+      TToast.showText('请输入正确的手机号和密码（至少 6 位）', context: context);
+      return;
+    }
+    _ensureAgreed(() async {
+      setState(() => _submitting = true);
+      final res = await AuthService.instance.loginByPassword(
+        _phoneController.text.trim(),
+        _passwordController.text,
+      );
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      if (!res.isSuccess) {
+        TToast.showText(res.message, context: context);
+      }
+    });
+  }
+
+  /// 忘记密码：跳转重置密码页，重置成功后切回密码登录并清空旧密码。
+  Future<void> _openForgotPassword() async {
+    final message = await Navigator.of(context).pushNamed<String>(
+      AppRoutes.forgetPassword,
+      arguments: _phoneController.text.trim(),
+    );
+    if (!mounted || message == null) return;
+    setState(() {
+      _mode = _LoginMode.password;
+      _passwordController.clear();
+    });
+    TToast.showText(
+      message.isEmpty ? '密码已重置，请使用新密码登录' : message,
+      context: context,
+    );
   }
 
   Future<void> _sendCode() async {
@@ -459,22 +503,125 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
+  /// 登录方式切换：玻璃胶囊外壳 + 品牌渐变滑块。
+  /// 外壳半透明白配细白描边贴合粉色背景，滑块用品牌色亮→暗渐变加柔光，
+  /// 切换时滑块平滑滑动（AnimatedPositioned），选中文字反白加粗。
+  Widget _buildModeSwitch(TThemeData token) {
+    final brand = token.brandColor;
+    final index = _mode == _LoginMode.code ? 0 : 1;
+    const modes = [_LoginMode.code, _LoginMode.password];
+    const labels = ['验证码登录', '密码登录'];
+    final radius = BorderRadius.circular(19);
+
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(23),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
+        boxShadow: [
+          BoxShadow(
+            color: brand.withValues(alpha: 0.10),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final segWidth = (constraints.maxWidth - 8) / 2;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                left: index == 0 ? 0 : segWidth,
+                top: 0,
+                bottom: 0,
+                width: segWidth,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color.lerp(brand, Colors.white, 0.18)!,
+                        Color.lerp(brand, Colors.black, 0.12)!,
+                      ],
+                    ),
+                    borderRadius: radius,
+                    boxShadow: [
+                      BoxShadow(
+                        color: brand.withValues(alpha: 0.35),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  // 顶部一道白色高光，做出玻璃/金属的薄反光
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: radius,
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.center,
+                        colors: [
+                          Colors.white.withValues(alpha: 0.30),
+                          Colors.white.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  for (var i = 0; i < modes.length; i++)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _mode == modes[i]
+                            ? null
+                            : () => setState(() => _mode = modes[i]),
+                        child: Center(
+                          child: AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 180),
+                            style: TextStyle(
+                              fontSize: 14,
+                              letterSpacing: 0.4,
+                              fontWeight: index == i
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: index == i
+                                  ? Colors.white
+                                  : const Color(0xFF8C7F85),
+                            ),
+                            child: Text(labels[i]),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildCodeBody(TThemeData token) {
+    final isCode = _mode == _LoginMode.code;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 200),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           const SizedBox(height: 64),
-          Text(
-            '验证码登录',
-            style: TextStyle(
-              color: const Color(0xFF4A3F44),
-              fontSize: token.fontTitleExtraLarge?.size ?? 24,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 48),
+          _buildModeSwitch(token),
+          const SizedBox(height: 40),
           _PillTextField(
             prefix: Row(
               mainAxisSize: MainAxisSize.min,
@@ -502,43 +649,94 @@ class _LoginPageState extends State<LoginPage> {
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 14),
-          _PillTextField(
-            hint: '验证码',
-            controller: _codeController,
-            keyboardType: TextInputType.number,
-            maxLength: 6,
-            onChanged: (_) => setState(() {}),
-            suffix: GestureDetector(
-              onTap: _countdown > 0 ? null : () => _sendCode(),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 1,
-                    height: 16,
-                    margin: const EdgeInsets.only(right: 10),
-                    color: const Color(0xFFE3D5DC),
-                  ),
-                  Text(
-                    _countdown > 0 ? '${_countdown}s 后重发' : '发送验证码',
-                    style: TextStyle(
-                      color: _countdown > 0
-                          ? const Color(0xFFC4B3BB)
-                          : const Color(0xFF4A3F44),
-                      fontSize: token.fontBodySmall?.size ?? 12,
+          if (isCode)
+            _PillTextField(
+              hint: '验证码',
+              controller: _codeController,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              onChanged: (_) => setState(() {}),
+              suffix: GestureDetector(
+                onTap: _countdown > 0 ? null : () => _sendCode(),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 1,
+                      height: 16,
+                      margin: const EdgeInsets.only(right: 10),
+                      color: const Color(0xFFE3D5DC),
                     ),
+                    Text(
+                      _countdown > 0 ? '${_countdown}s 后重发' : '发送验证码',
+                      style: TextStyle(
+                        color: _countdown > 0
+                            ? const Color(0xFFC4B3BB)
+                            : const Color(0xFF4A3F44),
+                        fontSize: token.fontBodySmall?.size ?? 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            _PillTextField(
+              hint: '密码（至少 6 位）',
+              controller: _passwordController,
+              keyboardType: TextInputType.visiblePassword,
+              obscureText: _obscurePassword,
+              onChanged: (_) => setState(() {}),
+              suffix: GestureDetector(
+                onTap: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    size: 18,
+                    color: const Color(0xFF9C8C95),
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+          // 忘记密码：仅密码登录时出现在密码框下方右侧
+          if (!isCode)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _openForgotPassword,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      '忘记密码？',
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.2,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF8C7F85),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           const SizedBox(height: 32),
           _PrimaryButton(
-            label: _submitting ? '登录中...' : '验证并登录',
-            // 手机号/验证码格式未通过时置灰，避免点了才提示错误。
-            onPressed: (_submitting || !_phoneValid || !_codeValid)
+            label: _submitting ? '登录中...' : (isCode ? '验证并登录' : '登 录'),
+            // 格式未通过时置灰，避免点了才提示错误。
+            onPressed: _submitting
                 ? null
-                : _submitCode,
+                : (isCode
+                      ? (_phoneValid && _codeValid ? _submitCode : null)
+                      : (_phoneValid && _passwordValid
+                            ? _submitPassword
+                            : null)),
           ),
         ],
       ),
@@ -731,8 +929,10 @@ class _LoginPageState extends State<LoginPage> {
 
   // ---------------- 协议 ----------------
 
+  // 只保留应用自己的两份协议。
+  // 运营商的「中国移动认证服务条款」由阿里云授权页（一键登录）在 SDK 内页自行展示，
+  // 验证码登录/密码登录这些自绘页面不需要（也不该）出现。
   static const List<({String name, String? url})> _agreementLinks = [
-    (name: '《中国移动认证服务条款》', url: null),
     (name: '《用户协议》', url: ApiConfig.userAgreementUrl),
     (name: '《隐私政策》', url: ApiConfig.privacyUrl),
   ];
@@ -752,18 +952,13 @@ class _LoginPageState extends State<LoginPage> {
     return recognizer;
   }
 
+  /// 用户协议 / 隐私政策 / 公司信息走应用内页面，其余链接仍交给系统浏览器。
   Future<void> _openUrl(String url) async {
-    final uri = Uri.parse(url);
+    if (!mounted) return;
     try {
-      if (!await canLaunchUrl(uri)) {
-        TToast.showText('无法打开链接', context: context);
-        return;
-      }
-      final launched = await launchUrl(uri, mode: LaunchMode.platformDefault);
-      if (!launched) {
-        TToast.showText('无法打开链接', context: context);
-      }
+      await openInAppLink(context, url);
     } catch (e) {
+      if (!mounted) return;
       TToast.showText('无法打开链接', context: context);
     }
   }
@@ -818,16 +1013,18 @@ class _LoginPageState extends State<LoginPage> {
       fontWeight: FontWeight.w500,
     );
 
+    // 整行水平居中（内容短时居中显示，换行时仍占满宽度）；
+    // 垂直方向用 center 让勾选框与文字块中线对齐，不再靠 margin 硬顶。
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         GestureDetector(
           key: const ValueKey('agreement-checkbox'),
           onTap: () => setState(() => _agreed = !_agreed),
           child: Container(
-            width: 20,
-            height: 20,
-            margin: const EdgeInsets.only(top: 2),
+            width: 18,
+            height: 18,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
@@ -837,12 +1034,12 @@ class _LoginPageState extends State<LoginPage> {
               color: _agreed ? token.brandColor : Colors.transparent,
             ),
             child: _agreed
-                ? const Icon(Icons.check, size: 14, color: Colors.white)
+                ? const Icon(Icons.check, size: 12, color: Colors.white)
                 : null,
           ),
         ),
-        const SizedBox(width: 8),
-        Expanded(
+        const SizedBox(width: 6),
+        Flexible(
           child: Text.rich(
             TextSpan(
               style: TextStyle(
@@ -858,7 +1055,9 @@ class _LoginPageState extends State<LoginPage> {
                     style: linkStyle,
                     recognizer: _linkRecognizer(link.name, link.url),
                   ),
-                const TextSpan(text: '并使用本机号码登录。'),
+                // 这一层是验证码登录页（一键登录由 SDK 全屏授权页覆盖），
+                // 文案只到协议为止，不再补「并使用本机号码登录」。
+                const TextSpan(text: '。'),
               ],
             ),
           ),
@@ -869,6 +1068,9 @@ class _LoginPageState extends State<LoginPage> {
 }
 
 // ---------------- 通用小组件 ----------------
+
+/// 登录方式：手机号 + 验证码 / 手机号 + 密码。
+enum _LoginMode { code, password }
 
 /// 品牌色主按钮（胶囊形）。
 class _PrimaryButton extends StatelessWidget {
@@ -914,8 +1116,9 @@ class _PillTextField extends StatelessWidget {
     required this.hint,
     required this.controller,
     required this.keyboardType,
-    required this.maxLength,
     required this.onChanged,
+    this.maxLength,
+    this.obscureText = false,
     this.prefix,
     this.suffix,
   });
@@ -923,8 +1126,9 @@ class _PillTextField extends StatelessWidget {
   final String hint;
   final TextEditingController controller;
   final TextInputType keyboardType;
-  final int maxLength;
   final ValueChanged<String> onChanged;
+  final int? maxLength;
+  final bool obscureText;
   final Widget? prefix;
   final Widget? suffix;
 
@@ -946,6 +1150,7 @@ class _PillTextField extends StatelessWidget {
               controller: controller,
               keyboardType: keyboardType,
               maxLength: maxLength,
+              obscureText: obscureText,
               onChanged: onChanged,
               style: TextStyle(
                 color: const Color(0xFF4A3F44),

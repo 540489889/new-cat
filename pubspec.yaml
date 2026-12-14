@@ -42,6 +42,8 @@ dependencies:
   shared_preferences: ^2.2.2
   provider: ^6.1.2
   url_launcher: ^6.3.0
+  # 应用内协议页（用户协议 / 隐私政策）用内置 WebView 打开
+  webview_flutter: ^4.14.1
   image_picker: ^1.2.4
   wechat_bridge: ^1.2.0
   sign_in_with_apple: ^8.1.0

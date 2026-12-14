@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/api_config.dart';
+import '../../features/legal/legal_page.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 关于我们（对齐参考项目 f-cat 的 about_us.dart）：
@@ -43,7 +43,7 @@ class AboutUsPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
                   const Center(
-                    child: Text('pet',
+                    child: Text('只创宠物',
                         style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w700,
@@ -102,13 +102,9 @@ class AboutUsPage extends StatelessWidget {
     );
   }
 
-  Future<void> _open(BuildContext context, String url) async {
-    final uri = Uri.parse(url);
-    final ok = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
-    if (!ok && context.mounted) {
-      TToast.showText('打开失败：$url', context: context);
-    }
-  }
+  /// 协议、公司信息都走应用内静态页。
+  Future<void> _open(BuildContext context, String url) =>
+      openInAppLink(context, url);
 }
 
 class _LinkRow extends StatelessWidget {

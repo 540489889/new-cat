@@ -8,11 +8,12 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 class ThemeController extends ChangeNotifier {
   static const String _key = 'theme_mode';
 
-  ThemeMode _mode = ThemeMode.system;
+  /// 默认浅色模式（未做过选择或本地无记录时用它）。
+  ThemeMode _mode = ThemeMode.light;
 
   ThemeMode get mode => _mode;
 
-  /// 从本地恢复上次选择的外观模式（未保存或解析失败时保持跟随系统）。
+  /// 从本地恢复上次选择的外观模式（未保存或解析失败时保持默认的浅色模式）。
   Future<void> restore() async {
     try {
       final prefs = await SharedPreferences.getInstance();

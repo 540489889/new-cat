@@ -152,7 +152,7 @@ class _CollapsingHeaderDelegate extends SliverPersistentHeaderDelegate {
               child: Column(
                 children: [
                   SizedBox(height: topInset),
-                  // 顶部右侧：消息铃铛 + 设置入口
+                  // 顶部右侧：消息铃铛 + 个人资料入口（与头像行一致）
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                     child: Row(
@@ -169,7 +169,7 @@ class _CollapsingHeaderDelegate extends SliverPersistentHeaderDelegate {
                         const SizedBox(width: 18),
                         GestureDetector(
                           onTap: () => Navigator.of(context)
-                              .pushNamed(AppRoutes.settings),
+                              .pushNamed(AppRoutes.userProfile),
                           child: const Icon(Icons.settings_outlined,
                               size: 22, color: SettingsPage._ink),
                         ),
@@ -178,7 +178,12 @@ class _CollapsingHeaderDelegate extends SliverPersistentHeaderDelegate {
                   ),
                   const _ProfileHeader(),
                   const SizedBox(height: 8),
-                  const _MemberBanner(),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        Navigator.of(context).pushNamed(AppRoutes.subscribe),
+                    child: const _MemberBanner(),
+                  ),
                   // 与卡片间距一致的 12
                   const SizedBox(height: 12),
                 ],
@@ -273,7 +278,7 @@ class _CompactHeaderBar extends StatelessWidget {
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () =>
-                      Navigator.of(context).pushNamed(AppRoutes.settings),
+                      Navigator.of(context).pushNamed(AppRoutes.userProfile),
                   child: const Padding(
                     padding: EdgeInsets.all(6),
                     child: Icon(Icons.settings_outlined,
@@ -794,7 +799,7 @@ class _FamilyCardState extends State<_FamilyCard> {
   }
 }
 
-/// 通用列表：客服 / 投诉建议 / 检查更新 / 关于我们
+/// 通用列表：客服 / 投诉建议 / 消息设置 / 关于我们
 class _GeneralList extends StatelessWidget {
   const _GeneralList();
 
@@ -849,10 +854,6 @@ class _GeneralList extends StatelessWidget {
           row(png('assets/images/icon/m-d6.png'), '投诉建议',
               onTap: () =>
                   Navigator.of(context).pushNamed(AppRoutes.feedback)),
-          Container(height: 1, color: SettingsPage._divider),
-          row(png('assets/images/icon/m-d4.png'), '检查更新',
-              note: '最新版本',
-              onTap: () => TToast.showSuccess('已是最新版本', context: context)),
           Container(height: 1, color: SettingsPage._divider),
           row(icon(Icons.notifications_active_outlined), '消息设置',
               onTap: () =>

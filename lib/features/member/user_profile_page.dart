@@ -5,6 +5,8 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/auth/auth_service.dart';
 import '../../core/http/api_client.dart';
+import '../../core/router/app_router.dart';
+import '../../core/theme/theme_controller.dart';
 import '../../core/user/member_api.dart';
 import '../../core/user/user_state.dart';
 import '../../shared/widgets/confirm_dialog.dart';
@@ -26,6 +28,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   static const Color _bg = Color(0xFFF7F2ED);
   static const Color _ink = Color(0xFF3D2E33);
   static const Color _sub = Color(0xFFA89EA2);
+  static const Color _brand = Color(0xFF7F6370); // 品牌紫（主题选中打勾）
   static const Color _red = Color(0xFFE05A5A);
   static const Color _divider = Color(0x66F1EAE4);
 
@@ -153,6 +156,24 @@ class _UserProfilePageState extends State<UserProfilePage> {
     }
   }
 
+  /// 修改密码：跳转修改密码页，成功后服务端文案带回本页提示。
+  Future<void> _openChangePassword() async {
+    final mobile = context.read<UserState>().userInfo?['mobile']?.toString() ?? '';
+    if (mobile.isEmpty) {
+      TToast.showText('当前账号未绑定手机号', context: context);
+      return;
+    }
+    final message = await Navigator.of(context).pushNamed<String>(
+      AppRoutes.changePassword,
+      arguments: mobile,
+    );
+    if (!mounted || message == null) return;
+    TToast.showSuccess(
+      message.isEmpty ? '密码修改成功' : message,
+      context: context,
+    );
+  }
+
   Future<void> _logout() async {
     final ok = await showConfirmDialog(
       context,
@@ -181,6 +202,8 @@ class _UserProfilePageState extends State<UserProfilePage> {
   Widget build(BuildContext context) {
     final userState = context.watch<UserState>();
     final birthday = userState.birthday;
+    // AppThemeScope 是 InheritedNotifier：切换外观后本页自动重建刷新勾选态
+    final theme = AppThemeScope.of(context);
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
@@ -272,6 +295,39 @@ class _UserProfilePageState extends State<UserProfilePage> {
                         ? '未绑定'
                         : userState.maskedMobile,
                   ),
+                  Container(height: 1, color: _divider),
+                  // 修改密码：短信验证码校验后设置新密码
+                  _InfoRow(
+                    label: '修改密码',
+                    value: '修改',
+                    onTap: _openChangePassword,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            // 外观：主题模式（原设置页的能力，已迁到这里）
+            const _SectionLabel('外观'),
+            _Card(
+              child: Column(
+                children: [
+                  _ThemeRow(
+                    label: '跟随系统',
+                    selected: theme.mode == ThemeMode.system,
+                    onTap: () => theme.setMode(ThemeMode.system),
+                  ),
+                  Container(height: 1, color: _divider),
+                  _ThemeRow(
+                    label: '浅色模式',
+                    selected: theme.mode == ThemeMode.light,
+                    onTap: () => theme.setMode(ThemeMode.light),
+                  ),
+                  Container(height: 1, color: _divider),
+                  _ThemeRow(
+                    label: '深色模式',
+                    selected: theme.mode == ThemeMode.dark,
+                    onTap: () => theme.setMode(ThemeMode.dark),
+                  ),
                 ],
               ),
             ),
@@ -283,8 +339,6 @@ class _UserProfilePageState extends State<UserProfilePage> {
                   _InfoRow(label: '微信', value: '未授权', onTap: _comingSoon),
                   Container(height: 1, color: _divider),
                   _InfoRow(label: 'Apple ID', value: '未绑定', onTap: _comingSoon),
-                  Container(height: 1, color: _divider),
-                  _InfoRow(label: '检查更新', value: '最新版本', onTap: _comingSoon),
                 ],
               ),
             ),
@@ -360,6 +414,60 @@ class _Card extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
       ),
       child: child,
+    );
+  }
+}
+
+/// 分组标题（与设置页同款小标题）
+class _SectionLabel extends StatelessWidget {
+  final String text;
+  const _SectionLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8, bottom: 8),
+      child: Text(text,
+          style: const TextStyle(
+              fontSize: 12,
+              color: _UserProfilePageState._sub,
+              fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
+/// 主题单选行：左标题 + 选中打勾
+class _ThemeRow extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ThemeRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: const TextStyle(
+                      fontSize: 15, color: _UserProfilePageState._ink)),
+            ),
+            if (selected)
+              const Icon(Icons.check_rounded,
+                  size: 20, color: _UserProfilePageState._brand),
+          ],
+        ),
+      ),
     );
   }
 }

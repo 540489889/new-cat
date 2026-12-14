@@ -57,6 +57,14 @@ android {
         release {
             signingConfig = signingConfigs.findByName("release")
                 ?: signingConfigs.getByName("debug")
+            // 显式开启 R8（Flutter 默认也会开），并把自定义 keep 规则接上：
+            // 阿里云一键登录授权页的 native onCreate 依赖父类不能被重命名
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

@@ -230,7 +230,9 @@ class ApiClient {
       final code = body['code'];
       final msg = body['msg'] as String? ?? '';
       if (code is int && code == 200 || code is String && code == '200') {
-        return ApiResponse.ok(body['data'], msg);
+        // 后端成功响应常把 msg 返回成 null/空串，直接透传会弹出「空 toast」，
+        // 这里统一回落到「成功」，具体业务文案由页面按需覆盖。
+        return ApiResponse.ok(body['data'], msg.isEmpty ? null : msg);
       }
       final bizCode = code is int
           ? code

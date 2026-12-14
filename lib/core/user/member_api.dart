@@ -38,6 +38,34 @@ class MemberApiService {
     return res;
   }
 
+  /// 发送短信验证码：`POST /app/member/sendSms`
+  ///
+  /// body {scene, mobile}；scene 取值见后端 SmsSendFrom：
+  /// `changepwd`（修改密码）/ `changemobile`（变更手机号）/ `destory`（注销账号）。
+  static Future<ApiResponse> sendSms({
+    required String scene,
+    required String mobile,
+  }) {
+    return _api.post(
+      '/app/member/sendSms',
+      body: {'scene': scene, 'mobile': mobile},
+    );
+  }
+
+  /// 修改 / 重置密码：`POST /app/member/resetPassword`
+  ///
+  /// body {code, pwd}；手机号由后端从登录态取，验证码需用
+  /// [sendSms] 且 scene = `changepwd` 获取。
+  static Future<ApiResponse> resetPassword({
+    required String code,
+    required String pwd,
+  }) {
+    return _api.post(
+      '/app/member/resetPassword',
+      body: {'code': code, 'pwd': pwd},
+    );
+  }
+
   /// 消息通知设置查询：`GET /app/member/notice`
   ///
   /// data 中 petMsg / deviceMsg / sysMsg 为 0/1 开关。

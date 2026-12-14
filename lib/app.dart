@@ -50,7 +50,7 @@ class _AppState extends State<App> {
           animation: _themeController,
           builder: (context, _) {
             return MaterialApp(
-              title: 'New F Cat',
+              title: '只创宠物',
               debugShowCheckedModeBanner: false,
               theme: AppTheme.light,
               darkTheme: AppTheme.dark,
