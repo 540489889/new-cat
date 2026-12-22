@@ -4,7 +4,11 @@ import 'device_theme.dart';
 import 'scan_page.dart';
 
 class MatchPage extends StatefulWidget {
-  const MatchPage({super.key});
+  const MatchPage({super.key, this.deviceImage, this.deviceName});
+
+  /// 用户在手动连接页选中的设备图片与名称（为空时展示通用占位图标）
+  final String? deviceImage;
+  final String? deviceName;
 
   @override
   State<MatchPage> createState() => _MatchPageState();
@@ -46,16 +50,47 @@ class _MatchPageState extends State<MatchPage> {
                 child: Column(
                   children: [
             Container(
-              height: 200,
+              height: 220,
               width: double.infinity,
               decoration: BoxDecoration(
                 color: DeviceColors.soft,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: DeviceColors.divider),
               ),
-              alignment: Alignment.center,
-              child: const Icon(Icons.touch_app_outlined,
-                  size: 46, color: DeviceColors.sub),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      child: widget.deviceImage == null
+                          ? const Center(
+                              child: Icon(Icons.touch_app_outlined,
+                                  size: 46, color: DeviceColors.sub),
+                            )
+                          : Center(
+                              child: Image.asset(
+                                widget.deviceImage!,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                    ),
+                  ),
+                  if (widget.deviceName != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                      child: Text(
+                        widget.deviceName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: DeviceColors.ink,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
 
             const SizedBox(height: 18),
@@ -69,14 +104,14 @@ class _MatchPageState extends State<MatchPage> {
             const SizedBox(height: 8),
             const Align(
               alignment: Alignment.centerLeft,
-              child: Text('2、长按设备XX颜色圆点按钮，听到提示音后松开。',
+              child: Text('2、长按设备底部的配网键 3 秒，听到提示音后松开。',
                   style: TextStyle(
                       fontSize: 14, color: DeviceColors.ink, height: 1.5)),
             ),
             const SizedBox(height: 8),
             const Align(
               alignment: Alignment.centerLeft,
-              child: Text('3、确认指示灯开始闪烁XX色，设备已进入配网状态。',
+              child: Text('3、确认指示灯开始蓝色闪烁，设备已进入配网状态。',
                   style: TextStyle(
                       fontSize: 14, color: DeviceColors.ink, height: 1.5)),
             ),
