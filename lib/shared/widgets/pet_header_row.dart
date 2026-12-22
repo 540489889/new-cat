@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/pet/pet_state.dart';
 import '../../core/router/app_router.dart';
+import 'no_pet_guide.dart';
 import 'pet_picker.dart';
 
 /// 顶部「宠物名 + 切换箭头 + 消息铃铛」的统一一行。
@@ -21,7 +22,7 @@ class PetHeaderRow extends StatelessWidget {
     this.arrowColor = const Color(0xFF7F6370),
     this.bellSize = 28,
     this.bellColor,
-    this.fallbackName = '超级喵克，哎喵',
+    this.fallbackName = '添加宠物',
     this.pill = false,
   });
 
@@ -52,14 +53,23 @@ class PetHeaderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pet = context.watch<PetState>();
-    final name = pet.selectedPet?.nickname.isNotEmpty == true
-        ? pet.selectedPet!.nickname
+    final selected = pet.selectedPet;
+    final hasPet = selected != null;
+    final name = (hasPet && selected.nickname.isNotEmpty)
+        ? selected.nickname
         : fallbackName;
 
-    // 只让名字与铃铛响应点击，避免整行拦截下方内容的手势
+    // 只让名字与铃铛响应点击，避免整行拦截下方内容的手势。
+    // 还没有宠物时不弹空的选择面板，直接去添加宠物。
     final nameGroup = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => showPetPicker(context, pet),
+      onTap: () {
+        if (hasPet) {
+          showPetPicker(context, pet);
+        } else {
+          openAddPetFlow(context);
+        }
+      },
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -84,13 +94,16 @@ class PetHeaderRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 4),
-          Image(
-            image: const AssetImage('assets/images/icon/swich-1.png'),
-            // 固定 8px：两处共用同一尺寸，滚动接管时箭头不会跳
-            width: 8,
-            height: 8,
-            color: arrowColor,
-          ),
+          if (hasPet)
+            Image(
+              image: const AssetImage('assets/images/icon/swich-1.png'),
+              // 固定 8px：两处共用同一尺寸，滚动接管时箭头不会跳
+              width: 8,
+              height: 8,
+              color: arrowColor,
+            )
+          else
+            Icon(Icons.add, size: 16, color: arrowColor),
         ],
       ),
     );

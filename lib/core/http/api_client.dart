@@ -45,6 +45,15 @@ class ApiClient {
     return _request('POST', _buildUri(path), body);
   }
 
+  Future<ApiResponse> put(String path, {Map<String, dynamic>? body}) async {
+    return _request('PUT', _buildUri(path), body);
+  }
+
+  Future<ApiResponse> delete(String path,
+      {Map<String, dynamic>? queryParams}) async {
+    return _request('DELETE', _buildUri(path, queryParams), null);
+  }
+
   /// 文件上传（对齐参考项目 f-cat 的 `uploadFile`）。
   ///
   /// 接口：`POST /app/user/file/upload`，multipart 字段名 `file`，

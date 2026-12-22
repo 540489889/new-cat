@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
@@ -5,20 +7,19 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/chat/chat_api.dart';
 import '../../core/chat/chat_models.dart';
-import '../../core/http/api_client.dart';
 import '../../core/user/user_state.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
-/// 客服页（对齐参考项目 f-cat 的 ServicePage）。
+/// 在线客服页（人工客服留言对话，2026-12-20 新版接口）。
 ///
-/// 纯 Flutter IM 会话，不走第三方客服 SDK：
-/// - `GET  /app/chat/session/ai` 取（或自动创建）AI 会话；
-/// - `POST /app/chat/messages` 分页拉历史（最新在前，reverse 列表）；
-/// - `POST /app/chat/sendMsg` 发送，`type: ai|manual` 决定机器人/人工；
-/// - 输入含「人工」时弹本地确认卡，确认后切到人工会话。
-///
-/// 相比参考项目补齐了：未登录/连接失败的明确提示与重试、发送失败 toast、
-/// 空会话的快捷提问、上拉加载更早消息的自动触发。
+/// 进入页面即直接进入人工客服留言会话：
+/// 1. CS-01 `GET /app/chat/session` 获取/创建会话；
+/// 2. CS-03 `POST /app/chat/messages` 拉取消息（接口倒序数组，页面内翻转成正序、顶部起始展示）；
+/// 3. CS-04 `POST /app/chat/read` 标记客服/系统消息已读；
+/// 4. CS-02 `POST /app/chat/sendMsg` 发送留言（仅保存，不返回客服回复）；
+/// 5. 停留期间每 4 秒轮询 CS-03 增量拉取客服回复并标记已读；
+/// 6. CS-06 `POST /app/chat/close/{id}` 结束会话，CS-07 `GET /app/chat/sessions` 历史回溯。
 class ServicePage extends StatefulWidget {
   const ServicePage({super.key});
 
@@ -27,7 +28,6 @@ class ServicePage extends StatefulWidget {
 }
 
 class _ServicePageState extends State<ServicePage> {
-  // 与「我的」页一致的设计稿色板
   static const Color _bg = Color(0xFFF7F2ED);
   static const Color _ink = Color(0xFF3D2E33);
   static const Color _sub = Color(0xFFA89EA2);
@@ -37,12 +37,13 @@ class _ServicePageState extends State<ServicePage> {
   static const Color _pinkText = Color(0xFFB08CA0);
   static const Color _divider = Color(0x66F1EAE4);
   static const int _pageSize = 20;
+  static const Duration _pollInterval = Duration(seconds: 4);
 
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
 
   int? _sessionId;
-  String _sessionType = 'ai';
+  String _sessionStatus = 'active';
   final List<ChatMessage> _messages = [];
   int _page = 1;
   bool _hasMore = true;
@@ -50,8 +51,10 @@ class _ServicePageState extends State<ServicePage> {
   bool _initializing = true;
   String? _initError;
   bool _sending = false;
+  bool _closing = false;
+  Timer? _pollTimer;
 
-  bool get _manual => _sessionType == 'manual';
+  bool get _closed => _sessionStatus == 'closed';
 
   @override
   void initState() {
@@ -64,6 +67,7 @@ class _ServicePageState extends State<ServicePage> {
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     _inputCtrl.dispose();
@@ -73,18 +77,21 @@ class _ServicePageState extends State<ServicePage> {
   // ------------------------------------------------------------ 数据
 
   Future<void> _bootstrap() async {
+    _pollTimer?.cancel();
     setState(() {
       _initializing = true;
       _initError = null;
+      _sessionId = null;
+      _sessionStatus = 'active';
     });
     if (!AuthService.instance.loggedIn) {
       setState(() {
         _initializing = false;
-        _initError = '登录后才能咨询客服';
+        _initError = '登录后才能咨询在线客服';
       });
       return;
     }
-    final res = await ChatApi.getAiSession();
+    final res = await ChatApi.getSession();
     if (!mounted) return;
     if (!res.isSuccess || !res.isMap || res.asMap.isEmpty) {
       setState(() {
@@ -104,38 +111,57 @@ class _ServicePageState extends State<ServicePage> {
     }
     setState(() {
       _sessionId = session.id;
-      _sessionType = session.sessionType;
+      _sessionStatus = session.status;
       _messages.clear();
       _page = 1;
       _hasMore = true;
       _initializing = false;
     });
     await _loadMessages();
+    if (!mounted || _sessionId != session.id) return;
+    if (!_closed) _startPolling();
+    // CS-01 复用会话时未读会自动置已读，仍调用一次 CS-04 保证状态同步
+    if (_messages.any((m) => !m.isMine)) _markRead();
   }
 
   Future<void> _loadMessages({bool loadMore = false}) async {
     final sid = _sessionId;
     if (sid == null) return;
     if (loadMore && (!_hasMore || _loadingMore || _messages.isEmpty)) return;
-    if (loadMore) setState(() => _loadingMore = true);
+    double oldMaxExtent = 0;
+    if (loadMore) {
+      setState(() => _loadingMore = true);
+      // 等顶部加载指示器完成布局后再记录滚动锚点，避免指示器高度导致跳动
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _sessionId != sid) return;
+      if (_scrollCtrl.hasClients) {
+        oldMaxExtent = _scrollCtrl.position.maxScrollExtent;
+      }
+    }
 
     final page = loadMore ? _page + 1 : 1;
-    final res =
-        await ChatApi.getMessages(sessionId: sid, page: page, size: _pageSize);
-    if (!mounted) return;
+    final res = await ChatApi.getMessages(
+      sessionId: sid,
+      page: page,
+      size: _pageSize,
+    );
+    if (!mounted || _sessionId != sid) return;
     if (loadMore) setState(() => _loadingMore = false);
 
     if (!res.isSuccess) {
-      if (!loadMore) {
+      if (!loadMore && _messages.isEmpty) {
         setState(() => _initError =
             res.message.isEmpty ? '消息加载失败，请重试' : res.message);
       }
       return;
     }
-    final list = res.asList
-        .whereType<Map<String, dynamic>>()
-        .map(ChatMessage.fromJson)
-        .toList();
+    final list = res.data is List
+        ? (res.data as List)
+            .whereType<Map>()
+            .map((e) => ChatMessage.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <ChatMessage>[];
+    if (!mounted || _sessionId != sid) return;
     setState(() {
       if (loadMore) {
         _messages.addAll(list);
@@ -146,174 +172,175 @@ class _ServicePageState extends State<ServicePage> {
         _initError = null;
       }
       _page = page;
+      // 接口无 total：返回满页视为可能还有更早消息
       _hasMore = list.length >= _pageSize;
     });
-    _afterMessagesChanged();
+    if (loadMore) _keepScrollAfterPrepend(oldMaxExtent);
   }
 
-  /// 消息不足以撑满一屏时继续加载更早的消息（reverse 列表）。
-  void _afterMessagesChanged() {
+  /// 顶部追加更早消息后，保持当前可视位置不跳变（正序列表）。
+  void _keepScrollAfterPrepend(double oldMaxExtent) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollCtrl.hasClients) return;
-      if (_scrollCtrl.position.extentAfter < 120) {
-        _loadMessages(loadMore: true);
-      }
+      final position = _scrollCtrl.position;
+      final delta = position.maxScrollExtent - oldMaxExtent;
+      if (delta <= 0) return;
+      final target = (position.pixels + delta)
+          .clamp(0.0, position.maxScrollExtent);
+      _scrollCtrl.jumpTo(target);
     });
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(_pollInterval, (_) => _pollNewMessages());
+  }
+
+  /// 轮询 CS-03（page=1）增量拉取新消息（客服回复/系统消息）。
+  Future<void> _pollNewMessages() async {
+    final sid = _sessionId;
+    if (sid == null || _closed || _initializing || _closing) return;
+    final res = await ChatApi.getMessages(
+      sessionId: sid,
+      page: 1,
+      size: _pageSize,
+    );
+    if (!mounted || _sessionId != sid || !res.isSuccess) return;
+    final latest = res.data is List
+        ? (res.data as List)
+            .whereType<Map>()
+            .map((e) => ChatMessage.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <ChatMessage>[];
+    if (latest.isEmpty) return;
+    final knownIds = _messages.map((m) => m.id).where((id) => id > 0).toSet();
+    final maxKnownId = knownIds.isEmpty
+        ? 0
+        : knownIds.reduce((a, b) => a > b ? a : b);
+    // 过滤已存在的消息：按 id 比对（第 1 页可能同时包含刚发送的留言）
+    final fresh = latest
+        .where((m) => m.id > 0 && !knownIds.contains(m.id) && m.id > maxKnownId)
+        .toList();
+    if (fresh.isEmpty) return;
+    setState(() => _messages.insertAll(0, fresh));
+    final hasNewReply = fresh.any((m) => !m.isMine);
+    if (hasNewReply) {
+      _markRead();
+      _toBottom();
+    }
+  }
+
+  /// CS-04 标记会话消息已读（客服/系统下发消息）。
+  Future<void> _markRead() async {
+    final sid = _sessionId;
+    if (sid == null) return;
+    await ChatApi.markRead(sid);
   }
 
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
-    if (_scrollCtrl.position.extentAfter < 120) {
+    // 正序列表：更早的消息在顶部，滚到顶部附近时加载更多
+    if (_scrollCtrl.position.pixels <= 80) {
       _loadMessages(loadMore: true);
     }
   }
 
-  Future<void> _send([String? preset]) async {
+  Future<void> _send() async {
     final sid = _sessionId;
-    final text = (preset ?? _inputCtrl.text).trim();
+    final text = _inputCtrl.text.trim();
     if (text.isEmpty || _sending) return;
     if (sid == null) {
       TToast.showText('客服连接中，请稍候', context: context);
       return;
     }
-    _inputCtrl.clear();
-
-    // 含「人工」：不发给 AI，先弹本地确认卡
-    if (text.contains('人工') && !_manual) {
-      _askTransfer();
+    if (_closed) {
+      TToast.showText('会话已关闭，请重新开始会话', context: context);
       return;
     }
-
-    final isAi = !_manual;
-    setState(() {
-      _sending = true;
-      if (isAi) {
-        // reverse 列表 index 0 在最底部：先占位「正在思考」，用户消息放在其上方
-        _messages.insert(
-          0,
-          const ChatMessage(
-            content: '',
-            senderType: 'agent',
-            kind: ChatMessageKind.loading,
-          ),
-        );
-      }
-      _messages.insert(
-        isAi ? 1 : 0,
-        ChatMessage(
-          content: text,
-          senderType: 'user',
-          createTime: DateTime.now(),
-        ),
-      );
-    });
-    _toBottom();
-
-    final res = await ChatApi.sendMessage(
-      sessionId: sid,
-      content: text,
-      type: _sessionType,
-    );
+    setState(() => _sending = true);
+    final res = await ChatApi.sendMessage(sessionId: sid, content: text);
     if (!mounted) return;
     setState(() => _sending = false);
-
-    final loadingIdx =
-        _messages.indexWhere((m) => m.kind == ChatMessageKind.loading);
-
     if (!res.isSuccess) {
-      if (loadingIdx >= 0) {
-        setState(() => _messages.removeAt(loadingIdx));
+      final msg = res.message.isEmpty ? '发送失败，请重试' : res.message;
+      TToast.showText(msg, context: context);
+      if (msg.contains('已关闭')) {
+        _pollTimer?.cancel();
+        setState(() => _sessionStatus = 'closed');
+      } else if (msg.contains('会话不存在')) {
+        _bootstrap();
       }
-      TToast.showText(
-        res.message.isEmpty ? '发送失败，请重试' : res.message,
-        context: context,
-      );
       return;
     }
-
-    final reply = _extractReply(res);
-    setState(() {
-      if (loadingIdx >= 0) {
-        if (reply != null) {
-          _messages[loadingIdx] = reply;
-        } else {
-          _messages.removeAt(loadingIdx);
-        }
-      } else if (reply != null) {
-        _messages.insert(0, reply);
-      }
-    });
-    _toBottom();
-  }
-
-  /// 从 sendMsg 响应里取客服回复（data 可能是对象或数组）。
-  ChatMessage? _extractReply(ApiResponse res) {
-    if (res.data is List) {
-      ChatMessage? reply;
-      for (final item in res.data as List) {
-        if (item is Map<String, dynamic>) {
-          final msg = ChatMessage.fromJson(item);
-          if (!msg.isMine && msg.kind == ChatMessageKind.text) reply = msg;
-        }
-      }
-      return reply;
-    }
+    _inputCtrl.clear();
     if (res.isMap && res.asMap.isNotEmpty) {
       final msg = ChatMessage.fromJson(res.asMap);
-      if (!msg.isMine && msg.kind == ChatMessageKind.text) return msg;
-    }
-    return null;
-  }
-
-  /// 插入/聚焦「转人工」确认卡。
-  void _askTransfer() {
-    if (_manual) {
-      TToast.showText('当前已在人工客服会话中', context: context);
-      return;
-    }
-    final exists = _messages.any(
-        (m) => m.kind == ChatMessageKind.transferConfirm && !m.confirmed);
-    if (!exists) {
-      setState(() => _messages.insert(
-            0,
-            const ChatMessage(
-              content: '',
-              senderType: 'agent',
-              kind: ChatMessageKind.transferConfirm,
-            ),
-          ));
-    }
-    _toBottom();
-  }
-
-  void _confirmTransfer() {
-    setState(() {
-      _sessionType = 'manual';
-      final idx = _messages.indexWhere(
-          (m) => m.kind == ChatMessageKind.transferConfirm && !m.confirmed);
-      if (idx >= 0) {
-        _messages[idx] = _messages[idx].copyWith(confirmed: true);
+      if (msg.id <= 0 || !_messages.any((m) => m.id == msg.id)) {
+        setState(() => _messages.insert(0, msg));
       }
-      _messages.insert(
-        0,
-        const ChatMessage(
-          content: '已为您转接人工客服，请描述您的问题，稍候片刻～',
-          senderType: 'agent',
-        ),
-      );
-    });
+    } else {
+      // 响应体异常时兜底插入本地气泡，等待轮询补齐
+      setState(() {
+        _messages.insert(
+          0,
+          ChatMessage(
+            senderType: 'member',
+            content: text,
+            createTime: DateTime.now(),
+          ),
+        );
+      });
+    }
     _toBottom();
+  }
+
+  Future<void> _closeSession() async {
+    final sid = _sessionId;
+    if (sid == null || _closed || _closing) return;
+    final ok = await showConfirmDialog(
+      context,
+      content: '确认结束当前客服会话吗？结束后需重新进入才能继续留言。',
+      confirmText: '结束会话',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _closing = true);
+    final res = await ChatApi.closeSession(sid);
+    if (!mounted) return;
+    setState(() => _closing = false);
+    if (res.isSuccess) {
+      _pollTimer?.cancel();
+      setState(() => _sessionStatus = 'closed');
+      TToast.showText('会话已结束', context: context);
+    } else {
+      TToast.showText(
+        res.message.isEmpty ? '结束会话失败，请重试' : res.message,
+        context: context,
+      );
+    }
   }
 
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollCtrl.hasClients) return;
+      final position = _scrollCtrl.position;
+      // 消息不足一屏时 maxScrollExtent 为 0，保持从顶部开始排列，不强制贴底
+      if ((position.maxScrollExtent - position.pixels).abs() < 1) return;
       _scrollCtrl.animateTo(
-        0,
+        position.maxScrollExtent,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
       );
     });
+  }
+
+  Future<void> _openHistory() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => const _SessionHistorySheet(),
+    );
   }
 
   // ------------------------------------------------------------ UI
@@ -325,33 +352,63 @@ class _ServicePageState extends State<ServicePage> {
       child: Scaffold(
         backgroundColor: _bg,
         appBar: TNavBar(
-          title: const Text('客服'),
+          title: const Text('在线客服'),
           useDefaultBack: true,
           useSafeArea: true,
           actions: [
-            TNavBarItem(
-              onTap: _askTransfer,
-              padding: const EdgeInsets.only(right: 12),
-              customWidget: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: _tagBg,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.headset_mic_outlined,
-                        size: 13, color: _pinkText),
-                    const SizedBox(width: 4),
-                    Text(_manual ? '人工中' : '转人工',
-                        style:
-                            const TextStyle(fontSize: 12, color: _pinkText)),
-                  ],
+            if (!_initializing && _initError == null && _sessionId != null) ...[
+              TNavBarItem(
+                onTap: _openHistory,
+                padding: const EdgeInsets.only(right: 8),
+                customWidget: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: _tagBg,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(
+                    Icons.history,
+                    size: 17,
+                    color: _pinkText,
+                  ),
                 ),
               ),
-            ),
+              if (!_closed)
+                TNavBarItem(
+                  onTap: _closing ? null : _closeSession,
+                  padding: const EdgeInsets.only(right: 12),
+                  customWidget: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _tagBg,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.headset_mic_outlined,
+                          size: 13,
+                          color: _pinkText,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _closing ? '结束中' : '结束会话',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: _pinkText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ],
         ),
         // 点消息区域收起键盘；输入栏放到手势区域之外，
@@ -385,8 +442,7 @@ class _ServicePageState extends State<ServicePage> {
               child: CircularProgressIndicator(strokeWidth: 2.2),
             ),
             SizedBox(height: 12),
-            Text('正在连接客服…',
-                style: TextStyle(fontSize: 13, color: _sub)),
+            Text('正在接入人工客服…', style: TextStyle(fontSize: 13, color: _sub)),
           ],
         ),
       );
@@ -395,18 +451,24 @@ class _ServicePageState extends State<ServicePage> {
       return _buildError(_initError!);
     }
     if (_messages.isEmpty) {
-      return _buildWelcome();
+      return const Center(
+        child: Text(
+          '暂无消息，请留言描述您的问题，客服会尽快回复',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: _sub),
+        ),
+      );
     }
 
-    final total = _messages.length + (_loadingMore ? 1 : 0);
+    // 正序展示（从顶部开始排）：顶部为加载更早消息指示器，消息由旧到新排列
+    final leading = _loadingMore ? 1 : 0;
+    final total = _messages.length + leading;
     return ListView.builder(
       controller: _scrollCtrl,
-      reverse: true,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
       itemCount: total,
       itemBuilder: (context, index) {
-        // reverse：末尾是视觉上的顶部（加载更早消息的指示）
-        if (index >= _messages.length) {
+        if (leading == 1 && index == 0) {
           return const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Center(
@@ -418,19 +480,21 @@ class _ServicePageState extends State<ServicePage> {
             ),
           );
         }
-        final msg = _messages[index];
-        // 列表倒序：上一条（更早）在 index+1
-        final prev = index + 1 < _messages.length ? _messages[index + 1] : null;
+        // _messages 为倒序存储（0 最新）：显示时反转为旧 → 新
+        final msgIndex = _messages.length - 1 - (index - leading);
+        final msg = _messages[msgIndex];
+        // 更早的一条在 msgIndex+1，用于判断是否连续同一发送方
+        final prev =
+            msgIndex + 1 < _messages.length ? _messages[msgIndex + 1] : null;
         final continuous = prev != null &&
-            prev.kind == ChatMessageKind.text &&
-            msg.kind == ChatMessageKind.text &&
-            prev.senderType == msg.senderType;
+            prev.senderType == msg.senderType &&
+            prev.isImage == msg.isImage &&
+            prev.isVoice == msg.isVoice;
         return _MessageItem(
           message: msg,
           continuous: continuous,
           avatarUrl: userState.avatarUrl,
           userName: userState.username,
-          onConfirmTransfer: _confirmTransfer,
         );
       },
     );
@@ -466,7 +530,7 @@ class _ServicePageState extends State<ServicePage> {
                 gradient: const LinearGradient(colors: [_brand, _accent]),
                 borderRadius: BorderRadius.circular(20),
               ),
-              // 同上：用 Center(widthFactor: 1) 而不是 Container.alignment，
+              // 用 Center(widthFactor: 1) 而不是 Container.alignment，
               // 避免按钮被撑到整行宽
               child: const Center(
                 widthFactor: 1,
@@ -483,75 +547,52 @@ class _ServicePageState extends State<ServicePage> {
     );
   }
 
-  Widget _buildWelcome() {
-    const questions = [
-      '怎么绑定我的设备？',
-      '设备显示离线怎么办？',
-      '我想转人工客服',
-    ];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 32, 20, 20),
-      children: [
-        Center(
-          child: Container(
-            width: 64,
-            height: 64,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(colors: [_brand, _accent]),
-            ),
-            alignment: Alignment.center,
-            child:
-                const Icon(Icons.support_agent, size: 32, color: Colors.white),
-          ),
+  Widget _buildInputBar() {
+    if (_closed) {
+      return Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: _divider)),
         ),
-        const SizedBox(height: 14),
-        const Center(
-          child: Text('你好，我是 AI 客服',
-              style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: _ink)),
-        ),
-        const SizedBox(height: 6),
-        const Center(
-          child: Text('设备使用、订单售后都可以问我\n需要人工服务时回复「人工」即可',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: _sub, height: 1.6)),
-        ),
-        const SizedBox(height: 24),
-        for (final q in questions)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _send(q),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(q,
-                          style: const TextStyle(
-                              fontSize: 13, color: _ink)),
-                    ),
-                    const Icon(Icons.arrow_forward_ios_rounded,
-                        size: 12, color: _sub),
-                  ],
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '会话已结束，客服将无法继续收到您的留言',
+                  style: TextStyle(fontSize: 13, color: _sub),
                 ),
               ),
-            ),
+              const SizedBox(width: 10),
+              GestureDetector(
+                onTap: _bootstrap,
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [_brand, _accent]),
+                    borderRadius: BorderRadius.circular(19),
+                  ),
+                  child: const Center(
+                    widthFactor: 1,
+                    child: Text(
+                      '重新开始会话',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-      ],
-    );
-  }
-
-  Widget _buildInputBar() {
+        ),
+      );
+    }
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -565,9 +606,7 @@ class _ServicePageState extends State<ServicePage> {
           children: [
             Expanded(
               // 高度由 TextField 自己撑：isCollapsed + 上下各 10 内边距，
-              // 单行正好 40 与发送按钮等高。不要给 Container 设 alignment，
-              // 否则它会撑满 maxHeight；也不要给 Container 加内边距，
-              // 否则输入框只占中间一条、边缘点不到。
+              // 单行正好 40 与发送按钮等高。
               child: Container(
                 constraints: const BoxConstraints(minHeight: 40, maxHeight: 104),
                 decoration: BoxDecoration(
@@ -582,9 +621,8 @@ class _ServicePageState extends State<ServicePage> {
                   onSubmitted: (_) => _send(),
                   style: const TextStyle(fontSize: 14, height: 1.4, color: _ink),
                   decoration: InputDecoration(
-                    hintText: _manual ? '正在与人工客服对话' : '请输入问题，AI 客服为您解答',
-                    hintStyle:
-                        const TextStyle(fontSize: 13, color: _sub),
+                    hintText: '请描述您遇到的问题，客服会尽快回复',
+                    hintStyle: const TextStyle(fontSize: 13, color: _sub),
                     // TDesign 主题默认给输入框加了下划线，需逐状态关掉
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
@@ -592,7 +630,6 @@ class _ServicePageState extends State<ServicePage> {
                     disabledBorder: InputBorder.none,
                     errorBorder: InputBorder.none,
                     focusedErrorBorder: InputBorder.none,
-                    // isCollapsed 去掉 InputDecorator 默认最小高度
                     isCollapsed: true,
                     contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 10),
@@ -629,19 +666,17 @@ class _ServicePageState extends State<ServicePage> {
   }
 }
 
-/// 单条消息：客服/自己气泡、时间、头像；含 loading 与转人工确认卡。
+/// 单条消息：客服/系统/自己气泡、时间、头像；支持 text / image / voice。
 class _MessageItem extends StatelessWidget {
   const _MessageItem({
     required this.message,
     required this.continuous,
-    required this.onConfirmTransfer,
     this.avatarUrl,
     this.userName = '我',
   });
 
   final ChatMessage message;
   final bool continuous;
-  final VoidCallback onConfirmTransfer;
   final String? avatarUrl;
   final String userName;
 
@@ -653,101 +688,27 @@ class _MessageItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMine = message.isMine;
-
-    if (message.kind == ChatMessageKind.transferConfirm) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const _AgentAvatar(),
-            const SizedBox(width: 10),
-            Flexible(
-              child: _bubble(
-                isMine: false,
-                continuous: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('是否确认转接人工客服？',
-                        style:
-                            TextStyle(fontSize: 14, color: _ink, height: 1.5)),
-                    const SizedBox(height: 10),
-                    GestureDetector(
-                      onTap: message.confirmed ? null : onConfirmTransfer,
-                      // 不要用 Container.alignment：它会让按钮撑满整行宽度，
-                      // 这里用 Center(widthFactor: 1) 收缩到文字宽度
-                      child: Container(
-                        height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        decoration: BoxDecoration(
-                          gradient: message.confirmed
-                              ? null
-                              : const LinearGradient(
-                                  colors: [_brand, _accent]),
-                          color: message.confirmed
-                              ? const Color(0xFFF1ECE9)
-                              : null,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Center(
-                          widthFactor: 1,
-                          child: Text(
-                            message.confirmed ? '已确认' : '确认转人工',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: message.confirmed ? _sub : Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    if (message.kind == ChatMessageKind.loading) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const _AgentAvatar(),
-            const SizedBox(width: 10),
-            _bubble(
-              isMine: false,
-              continuous: false,
-              child: const _TypingDots(),
-            ),
-            const Spacer(),
-          ],
-        ),
-      );
-    }
-
     final time = _formatTime(message.createTime);
+    // 客服消息的发送方昵称统一展示为「在线客服」（后端历史数据可能仍返回「AI客服」）；
+    // 系统消息保留原样（如「系统消息」）。
+    final senderLabel = message.isSystem
+        ? message.senderName
+        : normalizeServiceName(message.senderName);
+
+    final content = _buildContent();
     final bubble = Column(
       crossAxisAlignment:
           isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-        _bubble(
-          isMine: isMine,
-          continuous: continuous,
-          child: Text(
-            message.content,
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.5,
-              color: isMine ? Colors.white : _ink,
+        if (!isMine && !continuous && senderLabel.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 4),
+            child: Text(
+              senderLabel,
+              style: const TextStyle(fontSize: 10, color: _sub),
             ),
           ),
-        ),
+        _bubble(isMine: isMine, continuous: continuous, child: content),
         if (time.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
@@ -767,7 +728,7 @@ class _MessageItem extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isMine) ...[
-            const _AgentAvatar(),
+            _AgentAvatar(isSystem: message.isSystem),
             const SizedBox(width: 10),
           ],
           Flexible(
@@ -781,6 +742,65 @@ class _MessageItem extends StatelessWidget {
             _MyAvatar(url: avatarUrl, name: userName),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    final isMine = message.isMine;
+    if (message.isImage) {
+      if (message.content.startsWith('http')) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.network(
+            message.content,
+            width: 160,
+            height: 160,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const SizedBox(
+              width: 120,
+              height: 60,
+              child: Center(
+                child: Icon(Icons.broken_image_outlined,
+                    size: 22, color: _sub),
+              ),
+            ),
+          ),
+        );
+      }
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.image_outlined, size: 16, color: _sub),
+          SizedBox(width: 6),
+          Text('图片消息', style: TextStyle(fontSize: 14, color: _sub)),
+        ],
+      );
+    }
+    if (message.isVoice) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.graphic_eq_rounded,
+              size: 16, color: isMine ? Colors.white : _brand),
+          const SizedBox(width: 6),
+          Text(
+            '语音消息',
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.5,
+              color: isMine ? Colors.white : _ink,
+            ),
+          ),
+        ],
+      );
+    }
+    return Text(
+      message.content,
+      style: TextStyle(
+        fontSize: 14,
+        height: 1.5,
+        color: isMine ? Colors.white : _ink,
       ),
     );
   }
@@ -829,25 +849,34 @@ class _MessageItem extends StatelessWidget {
   }
 }
 
-/// 客服头像：品牌渐变圆 + 客服图标。
+/// 客服/系统头像：品牌渐变圆 + 图标。
 class _AgentAvatar extends StatelessWidget {
-  const _AgentAvatar();
+  const _AgentAvatar({this.isSystem = false});
+
+  final bool isSystem;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: 34,
       height: 34,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF7F6370), Color(0xFFB48CA3)],
-        ),
+        gradient: isSystem
+            ? null
+            : const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF7F6370), Color(0xFFB48CA3)],
+              ),
+        color: isSystem ? const Color(0xFFEFE6EA) : null,
       ),
       alignment: Alignment.center,
-      child: const Icon(Icons.support_agent, size: 19, color: Colors.white),
+      child: Icon(
+        isSystem ? Icons.campaign_outlined : Icons.support_agent,
+        size: 19,
+        color: isSystem ? const Color(0xFF8F7A83) : Colors.white,
+      ),
     );
   }
 }
@@ -895,52 +924,459 @@ class _MyAvatar extends StatelessWidget {
   }
 }
 
-/// 「正在思考」三点跳动。
-class _TypingDots extends StatefulWidget {
-  const _TypingDots();
+/// 对话历史底部弹层（P08）：CS-07 游标分页列出历史会话，点击查看该会话消息。
+class _SessionHistorySheet extends StatefulWidget {
+  const _SessionHistorySheet();
 
   @override
-  State<_TypingDots> createState() => _TypingDotsState();
+  State<_SessionHistorySheet> createState() => _SessionHistorySheetState();
 }
 
-class _TypingDotsState extends State<_TypingDots>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  )..repeat();
+class _SessionHistorySheetState extends State<_SessionHistorySheet> {
+  final List<ChatSessionItem> _items = [];
+  String? _cursor;
+  bool _hasMore = true;
+  bool _loading = true;
+  bool _loadingMore = false;
+  String? _error;
 
   @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool refresh = true}) async {
+    if (refresh) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _cursor = null;
+        _hasMore = true;
+      });
+    } else {
+      if (_loadingMore || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    }
+    final res = await ChatApi.getSessions(
+      cursor: refresh ? null : _cursor,
+      pageSize: 20,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _loadingMore = false;
+      if (res.isSuccess) {
+        final page = ChatSessionsPage.fromJson(res.data);
+        if (refresh) {
+          _items
+            ..clear()
+            ..addAll(page.list);
+        } else {
+          _items.addAll(page.list);
+        }
+        _cursor = page.nextCursor;
+        _hasMore = page.hasMore && page.nextCursor != null;
+        _error = null;
+      } else if (refresh) {
+        _error = res.message.isEmpty ? '会话历史加载失败' : res.message;
+      }
+    });
+  }
+
+  void _openItem(ChatSessionItem item) {
+    final id = item.idInt;
+    if (id <= 0) return;
+    Navigator.of(context).pop();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _SessionHistoryViewPage(
+          sessionId: id,
+          title: item.title,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        return Row(
+    final maxH = MediaQuery.of(context).size.height * 0.72;
+    return Container(
+      constraints: BoxConstraints(maxHeight: maxH),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: List.generate(3, (i) {
-            final phase = (_ctrl.value + i * 0.2) % 1.0;
-            final scale = 0.7 + 0.3 * (1 - (phase - 0.5).abs() * 2);
-            return Padding(
-              padding: EdgeInsets.only(right: i == 2 ? 0 : 5),
-              child: Transform.translate(
-                offset: Offset(0, -2 * scale + 1),
-                child: Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xFFB08CA0).withValues(alpha: scale),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '对话历史',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF3D2E33),
+                      ),
+                    ),
                   ),
-                ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(
+                      Icons.close,
+                      size: 20,
+                      color: Color(0xFFA89EA2),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Color(0xFFF1EAE4)),
+            Flexible(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 36),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    if (_error != null && _items.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 30),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!,
+                  style: const TextStyle(
+                      fontSize: 13, color: Color(0xFFA89EA2))),
+              const SizedBox(height: 10),
+              TextButton(onPressed: _load, child: const Text('重新加载')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_items.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 36),
+        child: Center(
+          child: Text(
+            '暂无历史会话',
+            style: TextStyle(fontSize: 13, color: Color(0xFFA89EA2)),
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      itemCount: _items.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        if (index == _items.length) {
+          if (_hasMore) {
+            return Center(
+              child: TextButton(
+                onPressed: _loadingMore ? null : () => _load(refresh: false),
+                child: Text(_loadingMore ? '加载中…' : '加载更多'),
               ),
             );
-          }),
+          }
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Center(
+              child: Text(
+                '没有更多了',
+                style: TextStyle(fontSize: 11, color: Color(0xFFA89EA2)),
+              ),
+            ),
+          );
+        }
+        final item = _items[index];
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openItem(item),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF9F5F3),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        normalizeServiceName(item.title),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF3D2E33),
+                        ),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: Color(0xFFA89EA2),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      item.lastMsgAt != null
+                          ? _fmtHistoryTime(item.lastMsgAt!)
+                          : '',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFFA89EA2),
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${item.msgCount} 条消息',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFFA89EA2),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  String _fmtHistoryTime(DateTime t) {
+    String p2(int n) => n.toString().padLeft(2, '0');
+    return '${t.year}-${p2(t.month)}-${p2(t.day)} '
+        '${p2(t.hour)}:${p2(t.minute)}';
+  }
+}
+
+/// 历史会话消息回溯页：CS-03 拉取该会话消息，仅查看（不提供输入栏）。
+class _SessionHistoryViewPage extends StatefulWidget {
+  const _SessionHistoryViewPage({
+    required this.sessionId,
+    required this.title,
+  });
+
+  final int sessionId;
+  final String title;
+
+  @override
+  State<_SessionHistoryViewPage> createState() =>
+      _SessionHistoryViewPageState();
+}
+
+class _SessionHistoryViewPageState extends State<_SessionHistoryViewPage> {
+  static const Color _bg = Color(0xFFF7F2ED);
+  final ScrollController _scrollCtrl = ScrollController();
+  final List<ChatMessage> _messages = [];
+  int _page = 1;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(() {
+      // 正序列表：更早的消息在顶部，滚到顶部附近时加载更多
+      if (_scrollCtrl.hasClients &&
+          _scrollCtrl.position.pixels <= 80 &&
+          _hasMore &&
+          !_loadingMore &&
+          _messages.isNotEmpty) {
+        _load(loadMore: true);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load({bool loadMore = false}) async {
+    double oldMaxExtent = 0;
+    if (loadMore) {
+      setState(() => _loadingMore = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      if (_scrollCtrl.hasClients) {
+        oldMaxExtent = _scrollCtrl.position.maxScrollExtent;
+      }
+    }
+    final page = loadMore ? _page + 1 : 1;
+    final res = await ChatApi.getMessages(
+      sessionId: widget.sessionId,
+      page: page,
+      size: 20,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _loadingMore = false;
+      if (res.isSuccess) {
+        final list = res.data is List
+            ? (res.data as List)
+                .whereType<Map>()
+                .map((e) => ChatMessage.fromJson(Map<String, dynamic>.from(e)))
+                .toList()
+            : <ChatMessage>[];
+        if (loadMore) {
+          _messages.addAll(list);
+        } else {
+          _messages
+            ..clear()
+            ..addAll(list);
+        }
+        _page = page;
+        _hasMore = list.length >= 20;
+        _error = null;
+      } else if (!loadMore) {
+        _error = res.message.isEmpty ? '消息加载失败' : res.message;
+      }
+    });
+    if (loadMore) _keepScrollAfterPrepend(oldMaxExtent);
+    if (!loadMore && _messages.isNotEmpty) {
+      // 打开历史会话后标记已读
+      ChatApi.markRead(widget.sessionId);
+    }
+  }
+
+  /// 顶部追加更早消息后，保持当前可视位置不跳变（正序列表）。
+  void _keepScrollAfterPrepend(double oldMaxExtent) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final position = _scrollCtrl.position;
+      final delta = position.maxScrollExtent - oldMaxExtent;
+      if (delta <= 0) return;
+      final target =
+          (position.pixels + delta).clamp(0.0, position.maxScrollExtent);
+      _scrollCtrl.jumpTo(target);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final userState = context.watch<UserState>();
+    return StatusBarStyle(
+      child: Scaffold(
+        backgroundColor: _bg,
+        appBar: TNavBar(
+          title: Text(
+            normalizeServiceName(widget.title),
+            overflow: TextOverflow.ellipsis,
+          ),
+          useDefaultBack: true,
+          useSafeArea: true,
+        ),
+        body: _buildBody(userState),
+      ),
+    );
+  }
+
+  Widget _buildBody(UserState userState) {
+    if (_loading) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (_error != null && _messages.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error!,
+                style: const TextStyle(
+                    fontSize: 13, color: Color(0xFFA89EA2))),
+            TextButton(onPressed: _load, child: const Text('重新加载')),
+          ],
+        ),
+      );
+    }
+    if (_messages.isEmpty) {
+      return const Center(
+        child: Text(
+          '暂无消息',
+          style: TextStyle(fontSize: 13, color: Color(0xFFA89EA2)),
+        ),
+      );
+    }
+    // 正序展示（从顶部开始排）：顶部为加载更早消息指示器，消息由旧到新排列
+    final leading = _loadingMore ? 1 : 0;
+    final total = _messages.length + leading;
+    return ListView.builder(
+      controller: _scrollCtrl,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+      itemCount: total,
+      itemBuilder: (context, index) {
+        if (leading == 1 && index == 0) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Center(
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        // _messages 为倒序存储（0 最新）：显示时反转为旧 → 新
+        final msgIndex = _messages.length - 1 - (index - leading);
+        final msg = _messages[msgIndex];
+        // 更早的一条在 msgIndex+1，用于判断是否连续同一发送方
+        final prev =
+            msgIndex + 1 < _messages.length ? _messages[msgIndex + 1] : null;
+        final continuous = prev != null &&
+            prev.senderType == msg.senderType &&
+            prev.isImage == msg.isImage &&
+            prev.isVoice == msg.isVoice;
+        return _MessageItem(
+          message: msg,
+          continuous: continuous,
+          avatarUrl: userState.avatarUrl,
+          userName: userState.username,
         );
       },
     );

@@ -1,8 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
-/// 精彩瞬间：渐变头部 + 类型筛选 + 今日/更多瞬间三列网格 + 底部上传按钮。
-/// 数据为本地 mock，接接口后替换 [_today] / [_more] 即可。
+import '../../core/moment/moment_api.dart';
+import '../../core/moment/moment_models.dart';
+import '../../core/pet/pet_state.dart';
+import '../../shared/widgets/empty_view.dart';
+import 'memory_image_preview_page.dart';
+import 'memory_video_player_page.dart';
+
+/// 精彩瞬间：渐变头部 + 类型筛选 + 今日/更多瞬间三列网格。
+/// 数据来自 GET /app/moment/list。
 class HighlightsPage extends StatefulWidget {
   const HighlightsPage({super.key});
 
@@ -12,35 +20,104 @@ class HighlightsPage extends StatefulWidget {
   static const Color _brand = Color(0xFF8E6B84);
   static const Color _chipInk = Color(0xFF8A6A7E);
 
-  static const List<_Moment> _today = [
-    _Moment('assets/images/cat_eating.jpg', '超级神虎进食中', '喝水', true),
-    _Moment('assets/images/group-1.png', '超级神虎发呆中', '发呆', false),
-    _Moment('assets/images/cat_playing.jpg', '超级神虎卖萌中', '发呆', true),
-  ];
-  static const List<_Moment> _more = [
-    _Moment('assets/images/cat_eating.jpg', '超级神虎进食中', '喝水', true),
-    _Moment('assets/images/group-1.png', '超级神虎发呆中', '发呆', false),
-    _Moment('assets/images/cat_cleaning.jpg', '超级神虎卖萌中', '发呆', false),
-  ];
-
   @override
   State<HighlightsPage> createState() => _HighlightsPageState();
-}
-
-class _Moment {
-  final String image;
-  final String title;
-  final String tag;
-  final bool video;
-  const _Moment(this.image, this.title, this.tag, this.video);
 }
 
 class _HighlightsPageState extends State<HighlightsPage> {
   int _type = 0; // 0 全部 / 1 视频 / 2 照片
   int _time = 0; // 0 近七天 / 1 近一月 / 2 全部
 
-  List<_Moment> _visible(List<_Moment> src) =>
-      _type == 0 ? src : src.where((m) => m.video == (_type == 1)).toList();
+  // 接口返回：今日分组 + 往期分页（游标分页）
+  List<MomentItem> _today = const [];
+  List<MomentItem> _earlier = const [];
+  String? _cursor;
+  bool _hasMore = false;
+
+  bool _loading = true;
+  bool _loadingMore = false;
+
+  static const int _pageSize = 20;
+
+  String get _mediaTypeValue => switch (_type) {
+        1 => 'VIDEO',
+        2 => 'PHOTO',
+        _ => 'ALL',
+      };
+
+  String get _timeRangeValue => switch (_time) {
+        0 => 'DAYS7',
+        1 => 'DAYS30',
+        _ => 'ALL',
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  int? _selectedPetId() => context.read<PetState>().selectedPet?.id;
+
+  /// 首屏 / 切换筛选 / 下拉刷新：游标传空重新取第一页
+  Future<void> _reload() async {
+    if (!_loading && mounted) setState(() => _loading = true);
+    final page = await MomentApiService.query(
+      petId: _selectedPetId(),
+      mediaType: _mediaTypeValue,
+      timeRange: _timeRangeValue,
+      pageSize: _pageSize,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (page != null) {
+        _today = page.today;
+        _earlier = page.earlier;
+        _cursor = page.cursor;
+        _hasMore = page.hasMore;
+      }
+      _loading = false;
+    });
+  }
+
+  /// 加载更多往期瞬间：带上一页返回的 cursor，结果追加到列表尾
+  Future<void> _loadMore() async {
+    final cursor = _cursor;
+    if (cursor == null || cursor.isEmpty || _loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    final page = await MomentApiService.query(
+      petId: _selectedPetId(),
+      mediaType: _mediaTypeValue,
+      timeRange: _timeRangeValue,
+      cursor: cursor,
+      pageSize: _pageSize,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (page != null) {
+        _earlier = [..._earlier, ...page.earlier];
+        _cursor = page.cursor;
+        _hasMore = page.hasMore;
+      } else {
+        // 失败保留游标，可再次点击重试
+        _loadingMore = false;
+        return;
+      }
+      _loadingMore = false;
+    });
+  }
+
+  void _setType(int v) {
+    if (_type == v) return;
+    setState(() => _type = v);
+    _reload();
+  }
+
+  void _setTime(int v) {
+    if (_time == v) return;
+    setState(() => _time = v);
+    _reload();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -68,46 +145,61 @@ class _HighlightsPageState extends State<HighlightsPage> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(12, 0, 12, bottom + 92),
-                child: Column(
-                  children: [
-                    _section('今日', _visible(HighlightsPage._today)),
-                    const SizedBox(height: 12),
-                    _section(
-                      '更多瞬间',
-                      _visible(HighlightsPage._more),
-                      withTime: true,
+              child: _loading
+                  ? const Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: HighlightsPage._sub,
+                        ),
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _reload,
+                      child:                       SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(12, 0, 12, bottom + 24),
+                        child: Column(
+                          children: [
+                            _section('今日', _today),
+                            const SizedBox(height: 12),
+                            _section('更多瞬间', _earlier, withTime: true),
+                            if (_hasMore) ...[
+                              const SizedBox(height: 10),
+                              _loadMoreButton(),
+                            ],
+                            const SizedBox(height: 18),
+                            const Row(
+                              children: [
+                                Expanded(
+                                  child: Divider(
+                                    color: Color(0xFFE6DEE1),
+                                    height: 1,
+                                  ),
+                                ),
+                                SizedBox(width: 10),
+                                Text(
+                                  '暂无更多数据',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: HighlightsPage._sub,
+                                  ),
+                                ),
+                                SizedBox(width: 10),
+                                Expanded(
+                                  child: Divider(
+                                    color: Color(0xFFE6DEE1),
+                                    height: 1,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 18),
-                    const Row(
-                      children: [
-                        Expanded(
-                          child: Divider(color: Color(0xFFE6DEE1), height: 1),
-                        ),
-                        SizedBox(width: 10),
-                        Text(
-                          '暂无更多数据',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: HighlightsPage._sub,
-                          ),
-                        ),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Divider(color: Color(0xFFE6DEE1), height: 1),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: bottom + 16,
-              child: _uploadButton(),
             ),
           ],
         ),
@@ -198,7 +290,7 @@ class _HighlightsPageState extends State<HighlightsPage> {
   Widget _typeChip(String label, int value) {
     final selected = _type == value;
     return GestureDetector(
-      onTap: () => setState(() => _type = value),
+      onTap: () => _setType(value),
       child: Container(
         height: 32,
         padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -219,7 +311,7 @@ class _HighlightsPageState extends State<HighlightsPage> {
     );
   }
 
-  Widget _section(String title, List<_Moment> items, {bool withTime = false}) {
+  Widget _section(String title, List<MomentItem> items, {bool withTime = false}) {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
       decoration: BoxDecoration(
@@ -261,18 +353,32 @@ class _HighlightsPageState extends State<HighlightsPage> {
           const SizedBox(height: 14),
           if (items.isEmpty)
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
+              padding: EdgeInsets.symmetric(vertical: 20),
               child: Center(
-                child: Text(
-                  '暂无内容',
-                  style: TextStyle(fontSize: 12, color: HighlightsPage._sub),
-                ),
+                child: EmptyView(text: '暂无内容', compact: true),
               ),
             )
           else
-            Row(
+            // 三列网格（每行最多 3 个，空位用占位撑齐列宽）
+            Column(
               children: [
-                for (final item in items) Expanded(child: _tile(item)),
+                for (int i = 0; i < items.length; i += 3)
+                  Padding(
+                    padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (int j = 0; j < 3; j++) ...[
+                          if (j > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: i + j < items.length
+                                ? _tile(items[i + j])
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
               ],
             ),
         ],
@@ -294,7 +400,7 @@ class _HighlightsPageState extends State<HighlightsPage> {
         children: [
           for (var i = 0; i < labels.length; i++)
             GestureDetector(
-              onTap: () => setState(() => _time = i),
+              onTap: () => _setTime(i),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9),
                 alignment: Alignment.center,
@@ -327,9 +433,30 @@ class _HighlightsPageState extends State<HighlightsPage> {
     );
   }
 
-  Widget _tile(_Moment item) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
+  Widget _tile(MomentItem item) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (item.video) {
+          final url = item.videoUrl;
+          if (url == null || url.isEmpty) return;
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => MemoryVideoPlayerPage(url: url),
+            ),
+          );
+          return;
+        }
+        if (item.imageUrl.isEmpty) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => MemoryImagePreviewPage(
+              urls: [item.imageUrl],
+              initialIndex: 0,
+            ),
+          ),
+        );
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -340,12 +467,7 @@ class _HighlightsPageState extends State<HighlightsPage> {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  Image.asset(
-                    item.image,
-                    width: double.infinity,
-                    height: double.infinity,
-                    fit: BoxFit.cover,
-                  ),
+                  _cover(item),
                   if (item.video)
                     Container(
                       width: 34,
@@ -353,8 +475,8 @@ class _HighlightsPageState extends State<HighlightsPage> {
                       // 必须有 alignment：否则 Container 的固定宽高会把 child
                       // 强制拉到 34×34，图片尺寸设置失效、三角铺满并盖住圆形遮罩
                       alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0x5C000000),
+                      decoration: const BoxDecoration(
+                        color: Color(0x5C000000),
                         shape: BoxShape.circle,
                       ),
                       child: Image.asset(
@@ -370,62 +492,85 @@ class _HighlightsPageState extends State<HighlightsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            item.title,
+            item.title.isEmpty
+                ? (item.tag.isEmpty ? '精彩瞬间' : item.tag)
+                : item.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, color: HighlightsPage._ink),
           ),
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1E9ED),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              item.tag,
-              style: const TextStyle(
-                fontSize: 10,
-                color: HighlightsPage._chipInk,
+          if (item.tag.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1E9ED),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                item.tag,
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: HighlightsPage._chipInk,
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _uploadButton() {
-    return Container(
-      height: 52,
-      decoration: BoxDecoration(
-        color: HighlightsPage._brand,
-        borderRadius: BorderRadius.circular(26),
+  Widget _cover(MomentItem item) {
+    final placeholder = Container(
+      color: const Color(0xFFEFE7EA),
+      alignment: Alignment.center,
+      child: const Icon(
+        Icons.image_outlined,
+        size: 22,
+        color: Color(0xFFB7A9AF),
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(26),
-          onTap: () => ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('上传精彩瞬间功能开发中'))),
-          child: const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.add, size: 20, color: Colors.white),
-              SizedBox(width: 8),
-              Text(
-                '上传精彩瞬间',
+    );
+    final url = item.imageUrl;
+    if (url.isEmpty) return placeholder;
+    return Image.network(
+      url,
+      width: double.infinity,
+      height: double.infinity,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => placeholder,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : placeholder,
+    );
+  }
+
+  Widget _loadMoreButton() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _loadingMore ? null : _loadMore,
+      child: Container(
+        height: 36,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: _loadingMore
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: HighlightsPage._sub,
+                ),
+              )
+            : const Text(
+                '加载更多',
                 style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
+                  fontSize: 12,
+                  color: HighlightsPage._brand,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-            ],
-          ),
-        ),
       ),
     );
   }
+
 }

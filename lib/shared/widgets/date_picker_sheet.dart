@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 /// 生日选择弹窗：tdesign 滚轮 [TDateTimePicker]（年/月/日）+ 顶部取消/确定。
@@ -8,27 +7,61 @@ Future<DateTime?> showBirthdayPicker(
   BuildContext context, {
   DateTime? initial,
 }) {
+  final now = DateTime.now();
+  return showDateWheelPicker(
+    context,
+    initial: initial ?? DateTime(now.year - 3, now.month, now.day),
+    title: '选择生日',
+    firstDate: DateTime(1900, 1, 1),
+    lastDate: DateTime(now.year, now.month, now.day),
+  );
+}
+
+/// 通用日期滚轮选择弹窗（年/月/日，样式与生日选择一致）。
+///
+/// 默认可选范围 2000-01-01 ~ 2100-12-31，用于到期日期等可包含未来日期的场景。
+Future<DateTime?> showDateWheelPicker(
+  BuildContext context, {
+  DateTime? initial,
+  String title = '选择日期',
+  DateTime? firstDate,
+  DateTime? lastDate,
+}) {
   return showModalBottomSheet<DateTime>(
     context: context,
     backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => _BirthdayPickerSheet(initial: initial),
+    builder: (_) => _DateWheelSheet(
+      initial: initial,
+      title: title,
+      firstDate: firstDate ?? DateTime(2000, 1, 1),
+      lastDate: lastDate ?? DateTime(2100, 12, 31),
+    ),
   );
 }
 
-class _BirthdayPickerSheet extends StatefulWidget {
-  const _BirthdayPickerSheet({this.initial});
+class _DateWheelSheet extends StatefulWidget {
+  const _DateWheelSheet({
+    required this.title,
+    required this.firstDate,
+    required this.lastDate,
+    this.initial,
+  });
 
-  /// 当前已选生日（未设置时回落到 3 年前的今天）
+  final String title;
+  final DateTime firstDate;
+  final DateTime lastDate;
+
+  /// 当前已选日期（未设置时回落到今天）
   final DateTime? initial;
 
   @override
-  State<_BirthdayPickerSheet> createState() => _BirthdayPickerSheetState();
+  State<_DateWheelSheet> createState() => _DateWheelSheetState();
 }
 
-class _BirthdayPickerSheetState extends State<_BirthdayPickerSheet> {
+class _DateWheelSheetState extends State<_DateWheelSheet> {
   static const Color _brand = Color(0xFF7F6370);
   static const Color _ink = Color(0xFF3D2E33);
   static const Color _sub = Color(0xFFA89EA2);
@@ -36,11 +69,17 @@ class _BirthdayPickerSheetState extends State<_BirthdayPickerSheet> {
   late DateTime _selected;
   late TDateTimePickerValue _value;
 
+  DateTime _clamp(DateTime d) {
+    final day = DateTime(d.year, d.month, d.day);
+    if (day.isBefore(widget.firstDate)) return widget.firstDate;
+    if (day.isAfter(widget.lastDate)) return widget.lastDate;
+    return day;
+  }
+
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    _selected = widget.initial ?? DateTime(now.year - 3, now.month, now.day);
+    _selected = _clamp(widget.initial ?? DateTime.now());
     _value = TDateTimePickerValue(
       year: _selected.year,
       month: _selected.month,
@@ -50,7 +89,8 @@ class _BirthdayPickerSheetState extends State<_BirthdayPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final start = widget.firstDate;
+    final end = widget.lastDate;
     return SafeArea(
       top: false,
       child: Column(
@@ -70,7 +110,7 @@ class _BirthdayPickerSheetState extends State<_BirthdayPickerSheet> {
                 ),
                 Expanded(
                   child: Text(
-                    '选择生日',
+                    widget.title,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 16,
@@ -98,11 +138,15 @@ class _BirthdayPickerSheetState extends State<_BirthdayPickerSheet> {
           TDateTimePicker(
             value: _value,
             mode: DateTimePickerMode(dateMode: DateMode.date),
-            start: const TDateTimePickerValue(year: 1900, month: 1, day: 1),
+            start: TDateTimePickerValue(
+              year: start.year,
+              month: start.month,
+              day: start.day,
+            ),
             end: TDateTimePickerValue(
-              year: now.year,
-              month: now.month,
-              day: now.day,
+              year: end.year,
+              month: end.month,
+              day: end.day,
             ),
             onChanged: (v) {
               setState(() {

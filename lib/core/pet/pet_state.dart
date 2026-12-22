@@ -45,7 +45,12 @@ class PetState extends ChangeNotifier {
       _loaded = false;
       _loading = false;
       notifyListeners();
+      return;
     }
+    // 登录态恢复完成（冷启动时 AuthService 异步回填令牌）后再补拉一次：
+    // 否则首页 initState 里那一次 loadPets 可能因为令牌还没恢复而空跑，
+    // 之后没有任何地方再触发，页面就一直是空的。
+    if (_pets.isEmpty && !_loading) loadPets();
   }
 
   List<PetInfo> get pets => _pets;
@@ -98,8 +103,10 @@ class PetState extends ChangeNotifier {
       // 无 Token 时不发起请求（未登录 / 测试环境），直接结束加载
       final token = await AuthService.getAccessToken();
       if (token == null || token.isEmpty) {
+        // 不标记已加载：此时多半是登录态还在恢复，留待 _onAuthChanged 补拉。
+        // 早先这里写成 _loaded = true，会让首页后续的「未加载才拉」判断永远跳过，
+        // 宠物数据就一直为空。
         debugPrint('[PetState] no access token, skip');
-        _loaded = true;
         _loading = false;
         notifyListeners();
         return;
@@ -108,9 +115,19 @@ class PetState extends ChangeNotifier {
       debugPrint(
           '[PetState] /app/pet/list isSuccess=${res.isSuccess} msg=${res.message}');
       if (res.isSuccess && res.data is List) {
-        _pets = (res.data as List)
-            .map((e) => PetInfo.fromJson(e as Map<String, dynamic>))
-            .toList();
+        final raw = res.data as List;
+        // 打印首条原始数据，便于核对后端字段名/类型（列表为空时不打印）
+        debugPrint('[PetState] list raw[0]=${raw.isNotEmpty ? raw.first : null}');
+        _pets = [];
+        for (final e in raw) {
+          if (e is! Map) continue;
+          try {
+            _pets.add(PetInfo.fromJson(Map<String, dynamic>.from(e)));
+          } catch (err) {
+            // 单条解析失败不再拖垮整个列表
+            debugPrint('[PetState] parse pet error: $err item=$e');
+          }
+        }
         debugPrint('[PetState] pets=${_pets.length}');
         final defaultIdx = _pets.indexWhere((p) => p.isDefault);
         _selectedIndex = defaultIdx >= 0 ? defaultIdx : 0;

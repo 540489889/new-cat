@@ -1,14 +1,27 @@
+import 'package:flutter/foundation.dart';
+
 import '../http/api_client.dart';
 
 /// 宠物资料接口（对齐参考项目 f-cat 的 PetApiService）。
 ///
 /// 请求均为 JSON body：
+/// - 详情：GET /app/pet/detail/{id}
 /// - 添加：POST /app/pet/add
 /// - 编辑：POST /app/pet/update
 /// - 删除：POST /app/pet/remove/{id}
 /// 图片先经 /app/user/file/upload 上传拿到 URL，再随表单提交。
 class PetApiService {
   PetApiService._();
+
+  /// 宠物详情：GET /app/pet/detail/{id}
+  static Future<ApiResponse> detail(int id) async {
+    final res = await ApiClient.instance.get('/app/pet/detail/$id');
+    debugPrint(
+      '[PetApi] /app/pet/detail/$id isSuccess=${res.isSuccess} '
+      'msg=${res.message} data=${res.data}',
+    );
+    return res;
+  }
 
   /// 添加宠物。type=cat/dog，sex=male/female，sterilization=y/n，
   /// birthday 为 ISO 字符串（YYYY-MM-DDT00:00:00.000Z）。

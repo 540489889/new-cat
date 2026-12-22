@@ -89,6 +89,12 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>需要使用蓝牙来搜索、连接并配网您的智能设备</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>需要使用蓝牙来搜索、连接并配网您的智能设备</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于搜索附近的蓝牙智能设备</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

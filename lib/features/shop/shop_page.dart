@@ -8,10 +8,11 @@ import '../../core/http/api_client.dart';
 import '../../core/router/app_router.dart';
 import '../../core/shop/shop_api.dart';
 import '../../core/shop/shop_models.dart';
+import '../../shared/widgets/empty_view.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'shop_theme.dart';
 
-/// 商城首页：品牌渐变头部 + Banner 轮播 + 两列商品网格。
+/// 商城首页：铺满顶部的 Banner 轮播 + 两列商品网格。
 ///
 /// 相比参考项目优化点：品牌色系（紫粉替代橙色）、两列网格卡片、
 /// 下拉刷新 + 上拉分页加载、统一的加载/空态/错误态。
@@ -43,7 +44,7 @@ class _ShopPageState extends State<ShopPage> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _refresh(initial: true);
     _scrollController.addListener(_onScroll);
   }
 
@@ -59,9 +60,11 @@ class _ShopPageState extends State<ShopPage> {
     if (_scrollController.position.extentAfter < 400) _loadMore();
   }
 
-  Future<void> _refresh() async {
+  /// [initial] 为 true 时显示整页 loading；下拉刷新时只保留 RefreshIndicator
+  /// 自带的顶部转圈，避免同时出现两个加载圈。
+  Future<void> _refresh({bool initial = false}) async {
     setState(() {
-      _loading = true;
+      if (initial) _loading = true;
       _error = null;
       _page = 1;
       _hasMore = true;
@@ -124,131 +127,94 @@ class _ShopPageState extends State<ShopPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: ShopPage._bg,
-        // 标题条用固定 Container（不走 Sliver 布局，规避
-        // pinned header 的 layoutExtent/paintExtent 取整冲突）
-        body: Column(
+        body: Stack(
           children: [
-            _TitleBar(topInset: topInset),
-            Expanded(
-              child: RefreshIndicator(
-                color: ShopPage._pink,
-                onRefresh: _refresh,
-                child: CustomScrollView(
-                  controller: _scrollController,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  slivers: [
-                    // Banner 轮播（随内容滚动）
-                    SliverToBoxAdapter(
-                      child: _BannerSection(banners: _banners),
-                    ),
-              if (_loading)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: CircularProgressIndicator(color: ShopPage._pink),
-                  ),
-                )
-              else if (_error != null)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _ErrorView(error: _error!, onRetry: _refresh),
-                )
-              else if (_products.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _EmptyView(),
-                )
-              else ...[
-                const SliverToBoxAdapter(child: _SectionTitle()),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                  sliver: SliverGrid(
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 0.72,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, i) =>
-                          _GoodsCard(product: _products[i]),
-                      childCount: _products.length,
+            RefreshIndicator(
+              color: ShopPage._pink,
+              onRefresh: _refresh,
+              child: CustomScrollView(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  // Banner 轮播：铺满顶部（延伸到状态栏后面，无左右边距与圆角）
+                  SliverToBoxAdapter(
+                    child: _BannerSection(
+                      banners: _banners,
+                      topInset: topInset,
                     ),
                   ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.only(top: 14, bottom: 32),
-                  sliver: SliverToBoxAdapter(
-                    child: Center(
-                      child: _loadingMore
-                          ? const TLoading(size: 16, text: '加载中…')
-                          : Text(
-                              _hasMore ? '上拉加载更多' : '— 已经到底啦 —',
-                              style: const TextStyle(
-                                  fontSize: 12, color: ShopPage._sub),
+                  if (_loading)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: ShopPage._pink,
+                        ),
+                      ),
+                    )
+                  else if (_error != null)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _ErrorView(error: _error!, onRetry: _refresh),
+                    )
+                  else if (_products.isEmpty)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _EmptyView(),
+                    )
+                  else ...[
+                    const SliverToBoxAdapter(child: _SectionTitle()),
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                      sliver: SliverGrid(
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 10,
+                              crossAxisSpacing: 10,
+                              childAspectRatio: 0.72,
                             ),
+                        delegate: SliverChildBuilderDelegate(
+                          (context, i) =>
+                              _GoodsCard(product: _products[i]),
+                          childCount: _products.length,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                    SliverPadding(
+                      padding: const EdgeInsets.only(top: 14, bottom: 32),
+                      sliver: SliverToBoxAdapter(
+                        child: Center(
+                          child: _loadingMore
+                              ? const TLoading(size: 16, text: '加载中…')
+                              : Text(
+                                  _hasMore ? '上拉加载更多' : '— 已经到底啦 —',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: ShopPage._sub,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
-            ),
-          ),
-        ),
-        ],
-      ),
-    ),
-  );
-}
-}
-
-/// 固定标题条：渐变背景 + 居中标题 + 左侧返回按钮（普通 Container，不参与 Sliver 布局）。
-class _TitleBar extends StatelessWidget {
-  const _TitleBar({required this.topInset});
-
-  final double topInset;
-
-  /// 状态栏下方的导航行高度（与 TNavBar 视觉规格一致）。
-  static const double _barHeight = 52;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      height: topInset + _barHeight,
-      padding: EdgeInsets.only(top: topInset),
-      // 不透明渐变：内容从固定头下方滚过时不会透出
-      decoration: const BoxDecoration(gradient: ShopColors.titleGradient),
-      child: Stack(
-        children: [
-          // 标题：水平垂直居中
-          const Center(
-            child: Text(
-              '宠物商城',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
               ),
             ),
-          ),
-          // 返回按钮：左侧垂直居中
-          Align(
-            alignment: Alignment.centerLeft,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.of(context).maybePop(),
-              child: Container(
-                width: 44,
-                height: _barHeight,
-                alignment: Alignment.center,
+            // 悬浮返回按钮：压在 Banner 左上角，随内容滚动后仍可返回
+            Positioned(
+              top: topInset + 8,
+              left: 12,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(context).maybePop(),
                 child: Container(
-                  width: 30,
-                  height: 30,
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.white.withValues(alpha: 0.22),
+                    color: Colors.black.withValues(alpha: 0.32),
                   ),
                   child: const Icon(
                     Icons.arrow_back_ios_new_rounded,
@@ -258,8 +224,8 @@ class _TitleBar extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -267,9 +233,10 @@ class _TitleBar extends StatelessWidget {
 
 /// Banner 轮播（PageView 自实现，免第三方依赖；自动轮播逻辑内聚于此）。
 class _BannerSection extends StatefulWidget {
-  const _BannerSection({required this.banners});
+  const _BannerSection({required this.banners, this.topInset = 0});
 
   final List<ShopBanner> banners;
+  final double topInset;
 
   @override
   State<_BannerSection> createState() => _BannerSectionState();
@@ -280,10 +247,15 @@ class _BannerSectionState extends State<_BannerSection> {
   int _index = 0;
   Timer? _bannerTimer;
 
+  /// 首张 Banner 的宽高比：用于高度自适应（宽铺满、高按比例）。
+  double? _aspect;
+  int _aspectSeq = 0;
+
   @override
   void initState() {
     super.initState();
     _startAutoPlay();
+    _resolveAspect();
   }
 
   @override
@@ -293,6 +265,41 @@ class _BannerSectionState extends State<_BannerSection> {
       _index = 0;
       _startAutoPlay();
     }
+    final oldFirst = oldWidget.banners.isEmpty
+        ? ''
+        : oldWidget.banners.first.image;
+    final newFirst = widget.banners.isEmpty ? '' : widget.banners.first.image;
+    if (oldFirst != newFirst) _resolveAspect();
+  }
+
+  /// 解析首张 Banner 图片的原始宽高比，用于高度自适应。
+  void _resolveAspect() {
+    final seq = ++_aspectSeq;
+    final url = widget.banners.isEmpty ? '' : widget.banners.first.image;
+    if (url.isEmpty) {
+      if (_aspect != null && mounted) setState(() => _aspect = null);
+      return;
+    }
+    final stream = NetworkImage(url).resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        final w = info.image.width;
+        final h = info.image.height;
+        stream.removeListener(listener);
+        if (!mounted || seq != _aspectSeq || w <= 0 || h <= 0) return;
+        final ratio = w / h;
+        if (_aspect == null || (_aspect! - ratio).abs() > 0.001) {
+          setState(() => _aspect = ratio);
+        }
+      },
+      onError: (_, _) {
+        stream.removeListener(listener);
+        if (!mounted || seq != _aspectSeq) return;
+        if (_aspect != null) setState(() => _aspect = null);
+      },
+    );
+    stream.addListener(listener);
   }
 
   @override
@@ -321,60 +328,77 @@ class _BannerSectionState extends State<_BannerSection> {
   @override
   Widget build(BuildContext context) {
     final banners = widget.banners;
-    if (banners.isEmpty) return const SizedBox(height: 12);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-      height: 150,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Stack(
-          children: [
-            PageView.builder(
-              controller: _bannerController,
-              itemCount: banners.length,
-              onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (_, i) => GestureDetector(
-                onTap: () => _handleTap(banners[i]),
-                child: Image.network(
-                  banners[i].image,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    color: const Color(0xFFE8DCE2),
-                    alignment: Alignment.center,
-                    child: const Icon(
-                      Icons.image_outlined,
-                      color: Colors.white,
-                      size: 36,
+    if (banners.isEmpty) {
+      return Container(
+        width: double.infinity,
+        height: widget.topInset + 180.0,
+        decoration: const BoxDecoration(gradient: ShopColors.titleGradient),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        // 宽度铺满，高度按图片原始比例自适应；未取到比例前先用占位高度
+        final naturalHeight = _aspect != null && _aspect! > 0
+            ? width / _aspect!
+            : widget.topInset + 180.0;
+        final height = naturalHeight < widget.topInset + 100
+            ? widget.topInset + 100
+            : naturalHeight;
+        return SizedBox(
+          width: double.infinity,
+          height: height,
+          child: Stack(
+            children: [
+              PageView.builder(
+                controller: _bannerController,
+                itemCount: banners.length,
+                onPageChanged: (i) => setState(() => _index = i),
+                itemBuilder: (_, i) => GestureDetector(
+                  onTap: () => _handleTap(banners[i]),
+                  child: Image.network(
+                    banners[i].image,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: height,
+                    errorBuilder: (_, __, ___) => Container(
+                      color: const Color(0xFFE8DCE2),
+                      alignment: Alignment.center,
+                      child: const Icon(
+                        Icons.image_outlined,
+                        color: Colors.white,
+                        size: 36,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            // 右下角圆点指示器
-            Positioned(
-              right: 12,
-              bottom: 10,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (int i = 0; i < banners.length; i++)
-                    Container(
-                      width: i == _index ? 14 : 5,
-                      height: 5,
-                      margin: const EdgeInsets.only(left: 4),
-                      decoration: BoxDecoration(
-                        color: i == _index
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(3),
+              // 右下角圆点指示器
+              Positioned(
+                right: 16,
+                bottom: 12,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (int i = 0; i < banners.length; i++)
+                      Container(
+                        width: i == _index ? 14 : 5,
+                        height: 5,
+                        margin: const EdgeInsets.only(left: 4),
+                        decoration: BoxDecoration(
+                          color: i == _index
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.5),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -491,36 +515,49 @@ class _GoodsCard extends StatelessWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Flexible(
-                        child: Text(
-                          '¥${product.price.toStringAsFixed(2)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: ShopPage._price,
-                          ),
+                      // 价格不参与压缩，保证金额完整显示（划线价与已售量放同一行两侧）
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '¥${product.price.toStringAsFixed(2)}',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: ShopPage._price,
+                              ),
+                            ),
+                            if (product.orgPrice != null &&
+                                product.orgPrice! > product.price) ...[
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  '¥${product.orgPrice!.toStringAsFixed(0)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: ShopPage._sub,
+                                    decoration: TextDecoration.lineThrough,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      if (product.orgPrice != null &&
-                          product.orgPrice! > product.price) ...[
+                      if (product.sales > 0) ...[
                         const SizedBox(width: 4),
                         Text(
-                          '¥${product.orgPrice!.toStringAsFixed(0)}',
+                          '已售${product.sales}',
+                          maxLines: 1,
                           style: const TextStyle(
-                            fontSize: 11,
-                            color: ShopPage._sub,
-                            decoration: TextDecoration.lineThrough,
-                          ),
+                              fontSize: 10, color: ShopPage._sub),
                         ),
                       ],
-                      const Spacer(),
-                      Text(
-                        product.sales > 0 ? '已售${product.sales}' : '',
-                        style: const TextStyle(
-                            fontSize: 10, color: ShopPage._sub),
-                      ),
                     ],
                   ),
                 ],
@@ -556,12 +593,12 @@ class _ErrorView extends StatelessWidget {
   }
 }
 
-/// 空商品视图（TDesign 空态）。
+/// 空商品视图（统一空态）。
 class _EmptyView extends StatelessWidget {
   const _EmptyView();
 
   @override
   Widget build(BuildContext context) {
-    return const TEmpty(emptyText: '商品上架中，敬请期待');
+    return const EmptyView(text: '商品上架中，敬请期待');
   }
 }

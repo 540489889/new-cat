@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -31,6 +34,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
   static const Color _brand = Color(0xFF7F6370); // 品牌紫（主题选中打勾）
   static const Color _red = Color(0xFFE05A5A);
   static const Color _divider = Color(0x66F1EAE4);
+
+  /// 外观（主题模式）入口暂时隐藏，后续需要时改为 true 即可恢复
+  static const bool _showAppearance = false;
 
   bool _uploading = false;
 
@@ -187,6 +193,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   Future<void> _deleteAccount() async {
+    // 先展示《账号注销协议》，同意后再进入注销确认
+    final agreed = await Navigator.of(context).pushNamed<bool>(
+      AppRoutes.accountCancellationAgreement,
+    );
+    if (agreed != true || !mounted) return;
     final ok = await showConfirmDialog(
       context,
       content: '注销后账号数据将无法恢复，确定继续吗？',
@@ -195,7 +206,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     );
     if (!ok || !mounted) return;
     // 后端注销接口尚未对接（参考项目同样为 TODO）
-    TToast.showText('注销功能暂未开放，请联系客服处理', context: context);
+    TToast.showText('注销功能暂未开放，请联系在线客服处理', context: context);
   }
 
   @override
@@ -305,40 +316,52 @@ class _UserProfilePageState extends State<UserProfilePage> {
                 ],
               ),
             ),
-            const SizedBox(height: 24),
-            // 外观：主题模式（原设置页的能力，已迁到这里）
-            const _SectionLabel('外观'),
-            _Card(
-              child: Column(
-                children: [
-                  _ThemeRow(
-                    label: '跟随系统',
-                    selected: theme.mode == ThemeMode.system,
-                    onTap: () => theme.setMode(ThemeMode.system),
-                  ),
-                  Container(height: 1, color: _divider),
-                  _ThemeRow(
-                    label: '浅色模式',
-                    selected: theme.mode == ThemeMode.light,
-                    onTap: () => theme.setMode(ThemeMode.light),
-                  ),
-                  Container(height: 1, color: _divider),
-                  _ThemeRow(
-                    label: '深色模式',
-                    selected: theme.mode == ThemeMode.dark,
-                    onTap: () => theme.setMode(ThemeMode.dark),
-                  ),
-                ],
+            // 外观：主题模式（原设置页的能力，已迁到这里）；当前暂时隐藏
+            if (_showAppearance) ...[
+              const SizedBox(height: 24),
+              const _SectionLabel('外观'),
+              _Card(
+                child: Column(
+                  children: [
+                    _ThemeRow(
+                      label: '跟随系统',
+                      selected: theme.mode == ThemeMode.system,
+                      onTap: () => theme.setMode(ThemeMode.system),
+                    ),
+                    Container(height: 1, color: _divider),
+                    _ThemeRow(
+                      label: '浅色模式',
+                      selected: theme.mode == ThemeMode.light,
+                      onTap: () => theme.setMode(ThemeMode.light),
+                    ),
+                    Container(height: 1, color: _divider),
+                    _ThemeRow(
+                      label: '深色模式',
+                      selected: theme.mode == ThemeMode.dark,
+                      onTap: () => theme.setMode(ThemeMode.dark),
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 12),
-            // 第三方账号（参考项目同为静态占位）
+            // 第三方账号（参考项目同为静态占位）；
+            // Apple ID 仅 iOS 展示，Android 无 Apple 登录方式不显示该行；
+            // 注销账户紧随其后（无图标、正常文字色）。
             _Card(
               child: Column(
                 children: [
                   _InfoRow(label: '微信', value: '未授权', onTap: _comingSoon),
+                  if (!kIsWeb && Platform.isIOS) ...[
+                    Container(height: 1, color: _divider),
+                    _InfoRow(
+                      label: 'Apple ID',
+                      value: '未绑定',
+                      onTap: _comingSoon,
+                    ),
+                  ],
                   Container(height: 1, color: _divider),
-                  _InfoRow(label: 'Apple ID', value: '未绑定', onTap: _comingSoon),
+                  _InfoRow(label: '注销账户', value: '', onTap: _deleteAccount),
                 ],
               ),
             ),
@@ -356,28 +379,6 @@ class _UserProfilePageState extends State<UserProfilePage> {
                       SizedBox(width: 12),
                       Expanded(
                         child: Text('退出登录',
-                            style: TextStyle(fontSize: 15, color: _red)),
-                      ),
-                      Icon(Icons.chevron_right, size: 16, color: _sub),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            // 注销账户
-            _Card(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _deleteAccount,
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-                  child: Row(
-                    children: [
-                      Icon(Icons.person_off_outlined, size: 20, color: _red),
-                      SizedBox(width: 12),
-                      Expanded(
-                        child: Text('注销账户',
                             style: TextStyle(fontSize: 15, color: _red)),
                       ),
                       Icon(Icons.chevron_right, size: 16, color: _sub),

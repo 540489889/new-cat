@@ -1,6 +1,7 @@
 import 'package:provider/provider.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
+import '../../core/router/app_router.dart';
 import '../../core/user/user_state.dart';
 import '../../core/user/vip_api.dart';
 import '../../shared/widgets/status_bar_style.dart';
@@ -41,6 +42,19 @@ class _SubscribePageState extends State<SubscribePage> {
       if (!mounted) return;
       context.read<UserState>().refreshFromServer();
     });
+  }
+
+  Future<void> _openAgreement() async {
+    await Navigator.of(context).pushNamed(AppRoutes.valueAddedAgreement);
+  }
+
+  /// 会员到期剩余天数；解析失败或已过期返回 null / -1
+  int? _daysLeft(String? expire) {
+    if (expire == null || expire.trim().isEmpty) return null;
+    final dt = DateTime.tryParse(expire.trim().replaceFirst(' ', 'T'));
+    if (dt == null) return null;
+    final diff = dt.difference(DateTime.now()).inDays;
+    return diff >= 0 ? diff : -1;
   }
 
   Future<void> _showBuySheet() async {
@@ -85,10 +99,11 @@ class _SubscribePageState extends State<SubscribePage> {
     final info = userState.userInfo;
     final vip = (info?['vip'] as num?)?.toInt() ?? 0;
     final vipExpire = info?['vipExpire']?.toString();
-    final isVip = vip == 1;
+    final isVip = vip == 1 && (vipExpire == null || vipExpire.trim().isNotEmpty);
     final vipText = isVip && vipExpire != null
         ? '会员有效期至 $vipExpire'
         : '暂未开通会员';
+    final daysLeft = isVip ? _daysLeft(vipExpire) : null;
 
     return StatusBarStyle(
       child: Scaffold(
@@ -99,162 +114,60 @@ class _SubscribePageState extends State<SubscribePage> {
           useSafeArea: true,
         ),
         body: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // 会员状态卡
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFFFFE0D4), Color(0xFFFFF1EA)],
-                  ),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 56,
-                          height: 56,
-                          padding: const EdgeInsets.all(2),
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white,
-                          ),
-                          child: ClipOval(
-                            child: userState.avatarUrl != null
-                                ? Image.network(
-                                    userState.avatarUrl!,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Image.asset(
-                                      'assets/images/group-1.png',
-                                      fit: BoxFit.cover,
-                                    ),
-                                  )
-                                : Image.asset(
-                                    'assets/images/group-1.png',
-                                    fit: BoxFit.cover,
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                userState.username,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                  color: _ink,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                vipText,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: isVip ? brand : _sub,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        SizedBox(
-                          height: 38,
-                          child: ElevatedButton(
-                            onPressed: _loadingPlans ? null : _showBuySheet,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: brand,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 18),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(19),
-                              ),
-                            ),
-                            child: Text(
-                              isVip ? '续费' : '开通会员',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    // 三个核心权益概览
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                        horizontal: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: const [
-                          Expanded(
-                            child: _FeatureItem(
-                              icon: Icons.hd_outlined,
-                              label: '完整回看',
-                              desc: '不错过重要时刻',
-                            ),
-                          ),
-                          Expanded(
-                            child: _FeatureItem(
-                              icon: Icons.video_collection_outlined,
-                              label: '每日短片',
-                              desc: '智能剪辑萌宠日常',
-                            ),
-                          ),
-                          Expanded(
-                            child: _FeatureItem(
-                              icon: Icons.cloud_outlined,
-                              label: '云储空间',
-                              desc: '安全存储更省心',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              _VipHeaderCard(
+                avatarUrl: userState.avatarUrl,
+                username: userState.username,
+                isVip: isVip,
+                vipText: vipText,
+                daysLeft: daysLeft,
+                brand: brand,
+                loading: _loadingPlans,
+                onBuy: _showBuySheet,
               ),
-              const SizedBox(height: 18),
-              _BenefitCard(
+              const SizedBox(height: 20),
+              const _SectionTitle(
+                title: '会员专属权益',
+                subtitle: '开通会员即可解锁以下全部能力',
+              ),
+              const SizedBox(height: 10),
+              const _BenefitCard(
                 index: 1,
+                icon: Icons.hd_outlined,
                 title: '完整视频回看',
-                body: '智能识别萌宠自动录像，完整记录爱宠日常点滴。'
-                    '可选 3 天 / 7 天云端留存，支持加密传输与存储。',
-                image: 'assets/images/device/device1.png',
+                body: '智能识别萌宠后自动录像并上传云端，完整记录爱宠日常点滴；'
+                    '可选 3 天 / 7 天云端留存，全程加密传输与存储。',
+                tags: ['3 天 / 7 天留存', '加密传输'],
               ),
               const SizedBox(height: 12),
-              _BenefitCard(
+              const _BenefitCard(
                 index: 2,
+                icon: Icons.movie_creation_outlined,
                 title: '每日精彩短片',
-                body: '自动汇总昨日萌宠日常，一键生成 30 秒趣味短片，支持分享与下载。',
-                image: 'assets/images/device/device2.png',
+                body: '自动汇总前一自然日的萌宠记录素材，一键生成约 30 秒趣味短片，'
+                    '支持分享与下载。',
+                tags: ['约 30 秒', '支持分享下载'],
               ),
               const SizedBox(height: 12),
-              _BenefitCard(
+              const _BenefitCard(
                 index: 3,
+                icon: Icons.cloud_done_outlined,
                 title: '超大云储空间',
-                body: '实拍视频足量存储，海量萌宠影像随心存。全程加密保护，隐私无忧。',
-                image: 'assets/images/device/device3.png',
+                body: '实拍视频云端存储，具体容量与留存规则以所选套餐为准；'
+                    '加密传输与访问控制，守护爱宠隐私。',
+                tags: ['云端安全存储', '隐私保护'],
               ),
+              const SizedBox(height: 20),
+              const _SectionTitle(
+                title: '服务说明',
+                subtitle: '购买前请了解以下规则',
+              ),
+              const SizedBox(height: 10),
+              const _ServiceNotesCard(),
               const SizedBox(height: 22),
               SizedBox(
                 height: 50,
@@ -287,54 +200,385 @@ class _SubscribePageState extends State<SubscribePage> {
                 ),
               ),
               const SizedBox(height: 12),
-              // 协议勾选：必须勾选才能发起购买（未勾选时点按钮会提示）
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _agreed = !_agreed),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _agreed ? brand : _sub,
-                          width: 1.2,
-                        ),
-                        color: _agreed ? brand : Colors.transparent,
-                      ),
-                      child: _agreed
-                          ? const Icon(
-                              Icons.check,
-                              size: 11,
-                              color: Colors.white,
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text.rich(
-                        TextSpan(
-                          text: '我已阅读并同意',
-                          style: const TextStyle(fontSize: 12, color: _sub),
-                          children: [
-                            TextSpan(
-                              text: '《增值服务协议》',
-                              style: TextStyle(fontSize: 12, color: brand),
+              // 协议勾选：必须勾选才能发起购买；协议名称可点击查看完整条款
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 0,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _agreed = !_agreed),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: _agreed ? brand : _sub,
+                                width: 1.2,
+                              ),
+                              color: _agreed ? brand : Colors.transparent,
                             ),
-                          ],
+                            child: _agreed
+                                ? const Icon(
+                                    Icons.check,
+                                    size: 11,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            '我已阅读并同意',
+                            style: TextStyle(fontSize: 12, color: _sub),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _openAgreement,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        '《增值服务协议》',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: brand,
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 顶部会员状态卡：头像 / 昵称 / 会员状态 / 有效期 + 开通按钮 + 三列权益概览
+class _VipHeaderCard extends StatelessWidget {
+  const _VipHeaderCard({
+    required this.avatarUrl,
+    required this.username,
+    required this.isVip,
+    required this.vipText,
+    required this.daysLeft,
+    required this.brand,
+    required this.loading,
+    required this.onBuy,
+  });
+
+  final String? avatarUrl;
+  final String username;
+  final bool isVip;
+  final String vipText;
+  final int? daysLeft;
+  final Color brand;
+  final bool loading;
+  final VoidCallback onBuy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(brand, Colors.white, 0.74)!,
+            Color.lerp(brand, Colors.white, 0.9)!,
+            Colors.white,
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: brand.withValues(alpha: 0.14),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          children: [
+            // 装饰圆：柔化卡片背景，不抢文字
+            Positioned(
+              top: -46,
+              right: -30,
+              child: _DecoCircle(
+                size: 128,
+                color: brand.withValues(alpha: 0.10),
+              ),
+            ),
+            Positioned(
+              top: 28,
+              right: 46,
+              child: _DecoCircle(
+                size: 56,
+                color: brand.withValues(alpha: 0.08),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        padding: const EdgeInsets.all(2),
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                        ),
+                        child: ClipOval(
+                          child: avatarUrl != null
+                              ? Image.network(
+                                  avatarUrl!,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => Image.asset(
+                                    'assets/images/group-1.png',
+                                    fit: BoxFit.cover,
+                                  ),
+                                )
+                              : Image.asset(
+                                  'assets/images/group-1.png',
+                                  fit: BoxFit.cover,
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    username,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                      color: _SubscribePageState._ink,
+                                    ),
+                                  ),
+                                ),
+                                if (isVip) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: brand,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.workspace_premium,
+                                          size: 11,
+                                          color: Colors.white,
+                                        ),
+                                        SizedBox(width: 2),
+                                        Text(
+                                          '会员',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              vipText,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: isVip
+                                    ? brand
+                                    : _SubscribePageState._sub,
+                              ),
+                            ),
+                            if (isVip && daysLeft != null && daysLeft! >= 0) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                daysLeft == 0
+                                    ? '今日到期，续费可延续权益'
+                                    : '剩余 $daysLeft 天，到期不会自动扣费',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: _SubscribePageState._sub,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 36,
+                        child: ElevatedButton(
+                          onPressed: loading ? null : onBuy,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: brand,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: Text(
+                            isVip ? '续费' : '开通会员',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  // 三个核心权益概览
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Row(
+                      children: [
+                        Expanded(
+                          child: _FeatureItem(
+                            icon: Icons.hd_outlined,
+                            label: '完整回看',
+                            desc: '不错过重要时刻',
+                          ),
+                        ),
+                        Expanded(
+                          child: _FeatureItem(
+                            icon: Icons.video_collection_outlined,
+                            label: '每日短片',
+                            desc: '智能剪辑萌宠日常',
+                          ),
+                        ),
+                        Expanded(
+                          child: _FeatureItem(
+                            icon: Icons.cloud_outlined,
+                            label: '云储空间',
+                            desc: '安全存储更省心',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 会员卡装饰圆
+class _DecoCircle extends StatelessWidget {
+  const _DecoCircle({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+    );
+  }
+}
+
+/// 分区标题：左侧品牌色竖条 + 主标题 + 副标题
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({required this.title, this.subtitle});
+
+  final String title;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final brand = context.tTheme.brandColor;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 3,
+          height: 16,
+          margin: const EdgeInsets.only(top: 3),
+          decoration: BoxDecoration(
+            color: brand,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: _SubscribePageState._ink,
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: _SubscribePageState._sub,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -378,83 +622,215 @@ class _FeatureItem extends StatelessWidget {
         Text(
           desc,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 11, color: _SubscribePageState._sub),
+          style: const TextStyle(fontSize: 10.5, color: _SubscribePageState._sub),
         ),
       ],
     );
   }
 }
 
-/// 单条权益卡
+/// 单条权益卡：图标 + 标题 + 说明 + 卖点标签（紧凑、不占大图）
 class _BenefitCard extends StatelessWidget {
   const _BenefitCard({
     required this.index,
+    required this.icon,
     required this.title,
     required this.body,
-    required this.image,
+    this.tags = const [],
   });
 
   final int index;
+  final IconData icon;
   final String title;
   final String body;
-  final String image;
+  final List<String> tags;
 
   @override
   Widget build(BuildContext context) {
     final brand = context.tTheme.brandColor;
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFF1E8E4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  brand.withValues(alpha: 0.18),
+                  brand.withValues(alpha: 0.08),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: 22, color: brand),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: _SubscribePageState._ink,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: brand.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '权益 $index',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: brand,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  body,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.65,
+                    color: _SubscribePageState._sub,
+                  ),
+                ),
+                if (tags.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final tag in tags)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _SubscribePageState._cardBg,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            tag,
+                            style: TextStyle(fontSize: 11, color: brand),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 服务说明卡：不自动续费 / 到期数据 / 退款 / 设备依赖
+class _ServiceNotesCard extends StatelessWidget {
+  const _ServiceNotesCard();
+
+  static const List<(String, String)> _notes = [
+    (
+      '不自动续费',
+      '当前为单次购买，会员到期后自动终止，不会自动扣费；如未来上线自动续费会单独明示并征得同意。'
+    ),
+    (
+      '到期数据提醒',
+      '会员到期后，超出留存时效的视频 / 短片可能无法访问或被清理，建议提前下载备份。'
+    ),
+    (
+      '退款说明',
+      '虚拟服务开通后原则上不支持无理由退款；重复扣费、支付后未开通等异常可联系在线客服处理。'
+    ),
+    (
+      '设备依赖',
+      '回看 / 短片 / 云存储需配合指定智能设备，并在设备在线、网络正常时使用。'
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final brand = context.tTheme.brandColor;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFF1E8E4)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: brand.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(6),
+          for (var i = 0; i < _notes.length; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  margin: const EdgeInsets.only(top: 6),
+                  decoration: BoxDecoration(
+                    color: brand,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-                child: Text(
-                  '权益 $index',
-                  style: TextStyle(fontSize: 12, color: brand),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _notes[i].$1,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: _SubscribePageState._ink,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _notes[i].$2,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          height: 1.6,
+                          color: _SubscribePageState._sub,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: _SubscribePageState._ink,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            height: 120,
-            decoration: BoxDecoration(
-              color: _SubscribePageState._cardBg,
-              borderRadius: BorderRadius.circular(10),
+              ],
             ),
-            alignment: Alignment.center,
-            child: Image.asset(image, width: 180, fit: BoxFit.contain),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            body,
-            style: const TextStyle(
-              fontSize: 13,
-              height: 1.6,
-              color: _SubscribePageState._sub,
-            ),
-          ),
+          ],
         ],
       ),
     );
@@ -475,7 +851,10 @@ class _BuySheetState extends State<_BuySheet> {
   static const Color _ink = Color(0xFF3D2E33);
 
   int _selected = 0;
-  int _payMethod = 0; // 0 微信 / 1 支付宝
+  /// 微信支付入口开关：当前先隐藏，默认使用支付宝。
+  static const bool _showWechatPay = false;
+
+  int _payMethod = _showWechatPay ? 0 : 1; // 0 微信 / 1 支付宝
 
   @override
   Widget build(BuildContext context) {
@@ -567,20 +946,22 @@ class _BuySheetState extends State<_BuySheet> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(
-                        child: _PayOption(
-                          label: '微信支付',
-                          active: _payMethod == 0,
-                          activeColor: const Color(0xFF09BB07),
-                          onTap: () => setState(() => _payMethod = 0),
-                          leading: Image.asset(
-                            'assets/images/icon/login-1.png',
-                            width: 22,
-                            height: 22,
+                      if (_showWechatPay) ...[
+                        Expanded(
+                          child: _PayOption(
+                            label: '微信支付',
+                            active: _payMethod == 0,
+                            activeColor: const Color(0xFF09BB07),
+                            onTap: () => setState(() => _payMethod = 0),
+                            leading: Image.asset(
+                              'assets/images/icon/login-1.png',
+                              width: 22,
+                              height: 22,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
+                        const SizedBox(width: 10),
+                      ],
                       Expanded(
                         child: _PayOption(
                           label: '支付宝',

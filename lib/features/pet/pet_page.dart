@@ -3,8 +3,16 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/pet/pet_diary.dart';
+import '../../core/pet/pet_diary_api.dart';
+import '../../core/pet/pet_highlight.dart';
+import '../../core/pet/pet_highlight_api.dart';
 import '../../core/pet/pet_state.dart';
 import '../../core/router/app_router.dart';
+import '../../shared/widgets/empty_view.dart';
+import '../../shared/widgets/no_pet_guide.dart';
+import 'memory_video_player_page.dart';
+import 'pet_highlight_list_page.dart';
 
 /// 宠物页：宠物档案卡 + 功能入口宫格 + 今日冒险日记 + 今日集锦 + AI 问答浮条。
 /// UI 按设计稿 1:1 还原；数据当前为本地 mock，接入后端后替换即可。
@@ -32,6 +40,17 @@ class _PetPageState extends State<PetPage> {
   final ScrollController _scrollController = ScrollController();
 
   @override
+  void initState() {
+    super.initState();
+    // 直接进入本页时兜底触发宠物列表加载（首页通常会先触发，内部有防重入）
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pet = context.read<PetState>();
+      if (!pet.isLoaded) pet.loadPets();
+    });
+  }
+
+  @override
   void dispose() {
     _scrollController.dispose();
     super.dispose();
@@ -41,6 +60,11 @@ class _PetPageState extends State<PetPage> {
   Widget build(BuildContext context) {
     final topInset = MediaQuery.of(context).padding.top;
     final bottomInset = MediaQuery.of(context).padding.bottom;
+    // 新用户还没有宠物：整页切为空态引导，避免展示占位档案（假名字/假天数/假属性）
+    final petState = context.watch<PetState>();
+    if (petState.isLoaded && petState.isEmpty) {
+      return _PetEmptyPage(topInset: topInset, bottomInset: bottomInset);
+    }
     // extendBody 下 padding.bottom 已含底部胶囊 TabBar 高度，再留少量间距（与健康页一致）
     final bottomPad = bottomInset + 76.0;
     return Scaffold(
@@ -91,7 +115,12 @@ class _PetPageState extends State<PetPage> {
             left: 16,
             right: 16,
             bottom: bottomInset + 8,
-            child: const _AiBar(),
+            // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
+              child: const _AiBar(),
+            ),
           ),
         ],
       ),
@@ -99,14 +128,155 @@ class _PetPageState extends State<PetPage> {
   }
 }
 
-/// 顶部渐变标题栏：仅放标题（宠物 + 数量 + 添加按钮），渐变与健康页同款；
+/// 无宠物时的功能预告卡：告诉新用户添加宠物后宠物页会有哪些内容。
+class _PetPreviewCard extends StatelessWidget {
+  const _PetPreviewCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [
+      (Icons.badge_outlined, '专属成长档案', '记录品种、生日、体重与到家纪念日'),
+      (Icons.auto_awesome_outlined, 'AI 宠物画像', '生成专属 AI 形象与趣味互动'),
+      (Icons.photo_library_outlined, '精彩瞬间', '自动捕捉爱宠的可爱瞬间与照片'),
+      (Icons.video_library_outlined, '今日冒险日记 / 集锦', '每日整理视频集锦，随时回看回忆'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '添加宠物后你可以',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: PetPage._ink,
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: PetPage._tagBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(items[i].$1, size: 18, color: PetPage._brand),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        items[i].$2,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: PetPage._ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        items[i].$3,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: PetPage._sub,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 无宠物空态页：保留顶部渐变标题 + 「添加宠物」入口，主体为添加引导卡。
+/// 添加宠物成功后 [PetState] 通知刷新，本页自动切回正常档案视图。
+class _PetEmptyPage extends StatelessWidget {
+  const _PetEmptyPage({required this.topInset, required this.bottomInset});
+
+  final double topInset;
+  final double bottomInset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: PetPage._bg,
+      body: Stack(
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Image.asset(
+              'assets/images/icon/top_bg.png',
+              fit: BoxFit.fitWidth,
+            ),
+          ),
+          Positioned.fill(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.only(bottom: bottomInset + 96),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(height: topInset),
+                  const _TitleRow(),
+                  const SizedBox(height: 8),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: NoPetGuide(
+                      title: '还没有宠物档案',
+                      description: '添加宠物后，可以记录成长点滴、查看 AI 画像与专属回忆。',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: _PetPreviewCard(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // 底部 AI 问答浮条：与正常状态保持一致
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: bottomInset + 8,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
+              child: const _AiBar(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 顶部渐变标题栏：仅放标题（宠物 + 添加按钮），渐变与健康页同款；
 /// 固定不滚，滚动内容被限制在其下沿以下（由滚动盒子的上边界裁剪）。
 class _TitleRow extends StatelessWidget {
   const _TitleRow();
 
   @override
   Widget build(BuildContext context) {
-    final count = context.watch<PetState>().pets.length;
     // 高度固定 58：折叠头按「状态栏 + 标题行 + 卡片」叠成一条，
     // 上滑时整体淡出并被头部边界裁切，收起后由迷你栏接管这一行
     return SizedBox(
@@ -122,14 +292,6 @@ class _TitleRow extends StatelessWidget {
                 fontSize: 17,
                 fontWeight: FontWeight.w700,
                 color: Colors.white,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.white.withValues(alpha: 0.7),
               ),
             ),
             const Spacer(),
@@ -166,8 +328,8 @@ class _PetHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   final double topInset;
 
-  /// 档案卡展开高度（含卡片上下 margin）
-  static const double cardExtent = 240;
+  /// 档案卡展开高度（含卡片上下 margin）：属性行改图标在上文字在下后需多留高度
+  static const double cardExtent = 256;
 
   /// 收起态高度（不含状态栏）：迷你栏一行
   static const double miniBarHeight = 56;
@@ -403,12 +565,36 @@ class _PetProfileCardState extends State<_PetProfileCard> {
         ? selected!.nickname
         : '超级神虎';
     final pets = petState.pets;
-    const stats = [
-      (Icons.local_florist, '金渐层'),
-      (Icons.female, '妹妹'),
-      (Icons.cake, '2岁'),
-      (Icons.content_cut, '已绝育'),
-      (Icons.monitor_weight, '3kg'),
+    // 属性行五项均取宠物档案字段，未填写时统一占位「未填写」
+    const emptyText = '未填写';
+    // 品种
+    final variety = (selected?.variety.isNotEmpty == true)
+        ? selected!.variety
+        : emptyText;
+    // 性别：male → GG，female → MM（与编辑页同口径）
+    final sex = selected?.sex ?? '';
+    final genderIcon = sex == 'male' ? Icons.male : Icons.female;
+    final genderText =
+        sex.isEmpty ? emptyText : (sex == 'male' ? 'GG' : 'MM');
+    // 年龄：基于 birthday 计算，生日缺失时 ageLabel 返回 '/'
+    final ageLabel = selected?.ageLabel ?? '/';
+    final ageText = ageLabel == '/' ? emptyText : ageLabel;
+    // 绝育：y / n
+    final sterilization = selected?.sterilization ?? '';
+    final sterilizationText = sterilization.isEmpty
+        ? emptyText
+        : (sterilization == 'y' ? '已绝育' : '未绝育');
+    // 体重：kg，整数不补 .0
+    final weight = selected?.weight ?? 0;
+    final weightText = weight <= 0
+        ? emptyText
+        : '${weight == weight.roundToDouble() ? weight.toInt() : weight.toStringAsFixed(1)}kg';
+    final stats = <(IconData, String)>[
+      (Icons.local_florist, variety),
+      (genderIcon, genderText),
+      (Icons.cake, ageText),
+      (Icons.content_cut, sterilizationText),
+      (Icons.monitor_weight, weightText),
     ];
 
     // ===== 收起动画 =====
@@ -593,36 +779,34 @@ class _PetProfileCardState extends State<_PetProfileCard> {
                         Opacity(
                           opacity: statsFade,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            // 五项严格等分（每列同宽）：图标在上、文字在下居中，
+                            // 避免横排「图标+文字」宽窄不一时中线参差、首项多占
+                            // flex 导致的列宽不等
                             child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                for (int i = 0; i < stats.length; i++) ...[
-                                  if (i > 0) const Spacer(),
-                                  Flexible(
-                                    child: Row(
+                                for (final s in stats)
+                                  Expanded(
+                                    child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(
-                                          stats[i].$1,
-                                          size: 15,
-                                          color: _statIcon,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            stats[i].$2,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                              color: _statText,
-                                            ),
+                                        Icon(s.$1, size: 15, color: _statIcon),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          s.$2,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: _statText,
+                                            height: 1.2,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                ],
                               ],
                             ),
                           ),
@@ -729,6 +913,10 @@ class _FeatureGrid extends StatelessWidget {
       ('assets/images/icon/m-a3.png', '时间胶囊', '成长关键节点', Color(0xFFEEF3EA)),
       ('assets/images/icon/m-a4.png', '冒险日记', 'AI宠物故事', Color(0xFFFAEDE8)),
     ];
+    // 暂时隐藏的入口：只从宫格里移除，恢复时把标题从这里删掉即可
+    const hiddenTitles = {'时间胶囊', '冒险日记'};
+    final visible =
+        items.where((it) => !hiddenTitles.contains(it.$2)).toList();
     // 手动 2×2 布局：避免 GridView 嵌在滚动容器里 shrinkWrap 测高不准、撑出空隙
     Widget tile((String, String, String, Color) it, {VoidCallback? onTap}) =>
         GestureDetector(
@@ -781,42 +969,49 @@ class _FeatureGrid extends StatelessWidget {
             ),
           ),
         );
+    // 有跳转的入口在此登记，未登记的暂为占位（点击无响应）
+    VoidCallback? tapFor(String title) {
+      switch (title) {
+        case '精彩瞬间':
+          return () => Navigator.of(context).pushNamed(AppRoutes.highlights);
+        case '真实回忆':
+          return () => Navigator.of(context).pushNamed(AppRoutes.realMemory);
+        default:
+          return null;
+      }
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: tile(
-                  items[0],
-                  onTap: () =>
-                      Navigator.of(context).pushNamed(AppRoutes.highlights),
+          for (int i = 0; i < visible.length; i += 2) ...[
+            if (i > 0) const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: tile(visible[i], onTap: tapFor(visible[i].$2)),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(child: tile(items[1])),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(child: tile(items[2])),
-              const SizedBox(width: 10),
-              Expanded(child: tile(items[3])),
-            ],
-          ),
+                if (i + 1 < visible.length) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: tile(visible[i + 1], onTap: tapFor(visible[i + 1].$2)),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// 通用卡片头：标题（可带数量角标）+ 右侧「全部 >」。
+/// 通用卡片头：标题 + 右侧「全部 >」。
 class _CardHeader extends StatelessWidget {
   final String title;
-  final int? count;
-  const _CardHeader({required this.title, this.count});
+  final VoidCallback? onTapAll;
+  const _CardHeader({required this.title, this.onTapAll});
 
   @override
   Widget build(BuildContext context) {
@@ -830,17 +1025,10 @@ class _CardHeader extends StatelessWidget {
             color: PetPage._ink,
           ),
         ),
-        if (count != null) ...[
-          const SizedBox(width: 4),
-          Text(
-            '$count',
-            style: const TextStyle(fontSize: 12, color: Color(0xFFB9AEB2)),
-          ),
-        ],
         const Spacer(),
         GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () {}, // TODO: 全部列表页
+          onTap: onTapAll,
           child: const Row(
             children: [
               Text(
@@ -856,12 +1044,46 @@ class _CardHeader extends StatelessWidget {
   }
 }
 
-/// 今日冒险日记卡：左图右文 + 底部来源与时间。
-class _AdventureDiaryCard extends StatelessWidget {
+/// 今日冒险日记卡：左图右文 + 底部周龄/状态/时间。
+/// 数据来自 GET /app/pet/diaries/latest，没有日记时整卡隐藏。
+class _AdventureDiaryCard extends StatefulWidget {
   const _AdventureDiaryCard();
 
   @override
+  State<_AdventureDiaryCard> createState() => _AdventureDiaryCardState();
+}
+
+class _AdventureDiaryCardState extends State<_AdventureDiaryCard> {
+  PetDiary? _diary;
+  bool _loading = true;
+  int? _petId;
+  bool _started = false;
+
+  Future<void> _load(int? petId) async {
+    setState(() => _loading = true);
+    final diary = await PetDiaryApi.latest(petId: petId);
+    if (!mounted || petId != _petId) return;
+    setState(() {
+      _diary = diary;
+      _loading = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // 切换宠物后重新拉取
+    final petId = context.select<PetState, int?>((s) => s.selectedPet?.id);
+    if (!_started || petId != _petId) {
+      _started = true;
+      _petId = petId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load(petId);
+      });
+    }
+
+    final diary = _diary;
+    if (_loading || diary == null) return const SizedBox.shrink();
+
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       padding: const EdgeInsets.all(14),
@@ -871,39 +1093,42 @@ class _AdventureDiaryCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const _CardHeader(title: '今日冒险日记'),
+          _CardHeader(
+            title: '今日冒险日记',
+            onTapAll: () => Navigator.of(context).pushNamed(
+              AppRoutes.petDiaries,
+              arguments: _petId,
+            ),
+          ),
           const SizedBox(height: 12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
-                  'assets/images/icon/group-banner-1.png',
-                  width: 80,
-                  height: 96,
-                  fit: BoxFit.cover,
-                ),
+                child: _cover(diary),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      '窗台守望者',
-                      style: TextStyle(
+                    Text(
+                      diary.title.isEmpty ? '今日冒险' : diary.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                         color: PetPage._ink,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
-                      '今天阳光特别好。窗外那只橘色的家伙大摇大摆走过， 小白拍了…',
+                    Text(
+                      diary.summary.isEmpty ? '今天的故事还在路上…' : diary.summary,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 12,
                         color: PetPage._sub,
                         height: 1.4,
@@ -911,48 +1136,28 @@ class _AdventureDiaryCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        // 标签胶囊：第12周（粉）
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: PetPage._tagBg,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: const Text(
-                            '第12周',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: PetPage._pinkText,
-                            ),
+                        // 气泡文案可能较长：占满剩余宽度并允许换行，保证完整展示
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: (diary.bubble.isNotEmpty ||
+                                    diary.weekLabel.isNotEmpty)
+                                ? _pill(
+                                    diary.bubble.isNotEmpty
+                                        ? diary.bubble
+                                        : diary.weekLabel,
+                                    PetPage._tagBg,
+                                    PetPage._pinkText,
+                                  )
+                                : const SizedBox.shrink(),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        // 标签胶囊：已更新（绿）
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE8F2E7),
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: const Text(
-                            '已更新',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF5E9E6A),
-                            ),
-                          ),
-                        ),
-                        const Spacer(),
-                        const Text(
-                          '09-28 10:30',
-                          style: TextStyle(
+                        Text(
+                          diary.timeLabel,
+                          style: const TextStyle(
                             fontSize: 13,
                             color: Color(0xFFC0B5B9),
                           ),
@@ -968,30 +1173,86 @@ class _AdventureDiaryCard extends StatelessWidget {
       ),
     );
   }
+
+  /// 封面：后端没给图或加载失败时用本地图兜底
+  Widget _cover(PetDiary diary) {
+    final fallback = Image.asset(
+      'assets/images/icon/group-banner-1.png',
+      width: 80,
+      height: 96,
+      fit: BoxFit.cover,
+    );
+    final url = diary.coverUrl;
+    if (url == null || url.isEmpty) return fallback;
+    return Image.network(
+      url,
+      width: 80,
+      height: 96,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => fallback,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : fallback,
+    );
+  }
+
+  Widget _pill(String text, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 11, color: fg, height: 1.3)),
+    );
+  }
 }
 
 /// 今日集锦卡：竖排视频集锦（封面 + 播放按钮 + 时长 + 标题 + 日期 + 标签）。
-class _HighlightsCard extends StatelessWidget {
+/// 数据来自 GET /app/highlight/list（按宠物查询，按创建时间倒序）；无数据时整卡隐藏。
+class _HighlightsCard extends StatefulWidget {
   const _HighlightsCard();
 
   @override
+  State<_HighlightsCard> createState() => _HighlightsCardState();
+}
+
+class _HighlightsCardState extends State<_HighlightsCard> {
+  List<PetHighlight> _items = const [];
+  bool _loading = true;
+  int? _petId;
+  bool _started = false;
+
+  static const int _pageSize = 5;
+
+  Future<void> _load(int? petId) async {
+    setState(() => _loading = true);
+    final items = await PetHighlightApi.list(
+      petId: petId,
+      pageSize: _pageSize,
+    );
+    if (!mounted || petId != _petId) return;
+    setState(() {
+      _items = items ?? const [];
+      _loading = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    const items = [
-      (
-        image: 'assets/images/group-1.png',
-        duration: '0:32',
-        title: '超级神虎第一次喝水',
-        date: '2026-09-28 10:30',
-        tags: ['精彩瞬间', '设备记录', 'AI识别'],
-      ),
-      (
-        image: 'assets/images/group-1.png',
-        duration: '0:24',
-        title: '超级神虎学会了使用猫砂盆',
-        date: '2026-09-28 08:22',
-        tags: ['真实回忆', '设备记录', 'AI识别'],
-      ),
-    ];
+    // 切换宠物后重新拉取（与今日冒险日记一致）
+    final petId = context.select<PetState, int?>((s) => s.selectedPet?.id);
+    if (!_started || petId != _petId) {
+      _started = true;
+      _petId = petId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load(petId);
+      });
+    }
+
+    final items = _items;
+    // 首次加载中先隐藏；加载完成即使无数据也保留卡片，标题下方展示「暂无数据」
+    if (_loading) return const SizedBox.shrink();
+
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       padding: const EdgeInsets.all(14),
@@ -1001,12 +1262,27 @@ class _HighlightsCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          _CardHeader(title: '今日集锦', count: items.length),
+          _CardHeader(
+            title: '今日集锦',
+            onTapAll: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const PetHighlightListPage(),
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
-          for (int i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(height: 16),
-            _HighlightItem(data: items[i]),
-          ],
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: EmptyView(text: '暂无数据', compact: true),
+              ),
+            )
+          else
+            for (int i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(height: 16),
+              _HighlightItem(item: items[i]),
+            ],
         ],
       ),
     );
@@ -1015,133 +1291,169 @@ class _HighlightsCard extends StatelessWidget {
 
 /// 单条集锦：视频封面（播放按钮/纪实角标/时长）+ 标题 + 日期 + 标签。
 class _HighlightItem extends StatelessWidget {
-  final ({
-    String image,
-    String duration,
-    String title,
-    String date,
-    List<String> tags,
-  })
-  data;
-  const _HighlightItem({required this.data});
+  final PetHighlight item;
+  const _HighlightItem({required this.item});
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 封面
-        Stack(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.asset(
-                data.image,
-                width: double.infinity,
-                height: 180,
-                fit: BoxFit.cover,
-              ),
-            ),
-            // 居中播放按钮
-            Center(
-              child: SizedBox(
-                height: 180,
-                child: Center(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Color(0x66000000),
-                      shape: BoxShape.circle,
-                    ),
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: Center(
-                        child: Image.asset(
-                          'assets/images/icon/vector-ico.png',
-                          width: 22,
-                          height: 22,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            // 左下「纪实」角标
-            Positioned(
-              left: 8,
-              bottom: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text(
-                  '纪实',
-                  style: TextStyle(fontSize: 10, color: Colors.white),
-                ),
-              ),
-            ),
-            // 右下时长
-            Positioned(
-              right: 8,
-              bottom: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  data.duration,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-          ],
+        // 封面（点击播放成片）
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _play(context),
+          child: _cover(),
         ),
         const SizedBox(height: 10),
         Text(
-          data.title,
+          item.title.isEmpty ? '精彩瞬间' : item.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w700,
             color: PetPage._ink,
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          data.date,
-          style: const TextStyle(fontSize: 11, color: Color(0xFFC0B5B9)),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            for (int i = 0; i < data.tags.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: PetPage._tagBg,
-                  borderRadius: BorderRadius.circular(6),
+        if (item.dateLabel.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            item.dateLabel,
+            style: const TextStyle(fontSize: 11, color: Color(0xFFC0B5B9)),
+          ),
+        ],
+        if (item.tags.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final tag in item.tags)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: PetPage._tagBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    tag,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFFA97F8C),
+                    ),
+                  ),
                 ),
-                child: Text(
-                  data.tags[i],
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: Color(0xFFA97F8C),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _play(BuildContext context) {
+    final url = item.url;
+    if (url.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => MemoryVideoPlayerPage(url: url)),
+    );
+  }
+
+  Widget _cover() {
+    // 封面加载中 / 加载失败 / 无 thumbUrl 时用中性占位，避免把无关的本地图当封面
+    Widget placeholder() => Container(
+          width: double.infinity,
+          height: 180,
+          color: const Color(0xFFEFE9EC),
+          alignment: Alignment.center,
+          child: const Icon(
+            Icons.videocam_outlined,
+            size: 32,
+            color: Color(0xFFBBAEB4),
+          ),
+        );
+    final cover = item.thumbUrl.isEmpty
+        ? placeholder()
+        : Image.network(
+            item.thumbUrl,
+            width: double.infinity,
+            height: 180,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => placeholder(),
+            loadingBuilder: (context, child, progress) =>
+                progress == null ? child : placeholder(),
+          );
+    return Stack(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            width: double.infinity,
+            height: 180,
+            child: cover,
+          ),
+        ),
+        // 居中播放按钮
+        Positioned.fill(
+          child: Center(
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: Color(0x66000000),
+                shape: BoxShape.circle,
+              ),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: Image.asset(
+                    'assets/images/icon/vector-ico.png',
+                    width: 22,
+                    height: 22,
+                    color: Colors.white,
                   ),
                 ),
               ),
-            ],
-          ],
+            ),
+          ),
         ),
+        // 左下「纪实」角标
+        Positioned(
+          left: 8,
+          bottom: 8,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: const Text(
+              '纪实',
+              style: TextStyle(fontSize: 10, color: Colors.white),
+            ),
+          ),
+        ),
+        // 右下时长（后端未给时长时不展示）
+        if (item.durationSec > 0)
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                item.durationLabel,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -1178,12 +1490,6 @@ class _AiBar extends StatelessWidget {
               style: TextStyle(fontSize: 13, color: Color(0xFF6B5E63)),
             ),
           ),
-          Image.asset(
-            'assets/images/icon/voice-ico.png',
-            width: 20,
-            height: 20,
-          ),
-          const SizedBox(width: 8),
           Container(
             width: 36,
             height: 36,

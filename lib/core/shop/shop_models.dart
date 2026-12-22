@@ -26,6 +26,7 @@ class MallProduct {
   final String? imgs; // 详情图
   final String? model; // 型号
   final String? type;
+  final String detail; // 商品详情富文本（HTML）
   final int stock; // 库存
   final int sales; // 销量
 
@@ -39,6 +40,7 @@ class MallProduct {
     this.imgs,
     this.model,
     this.type,
+    this.detail = '',
     this.stock = 0,
     this.sales = 0,
   });
@@ -53,6 +55,7 @@ class MallProduct {
         imgs: json['imgs']?.toString(),
         model: json['model']?.toString(),
         type: json['type']?.toString(),
+        detail: json['detail']?.toString() ?? '',
         stock: parseNum(json['stock'])?.toInt() ?? 0,
         sales: parseNum(json['sales'])?.toInt() ?? 0,
       );

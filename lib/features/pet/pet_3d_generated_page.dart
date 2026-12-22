@@ -1,20 +1,79 @@
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 
 import 'pet_3d_generation_page.dart';
 
 /// 3D 形象结果页（参考 f-cat 的 three.dart），用品牌紫配色。
-class Pet3DGeneratedPage extends StatelessWidget {
+/// 若详情接口 `petUserShow` 带视频地址，则卡片内直接循环播放展示视频。
+class Pet3DGeneratedPage extends StatefulWidget {
+  /// 「重新生成」按钮开关：当前先隐藏，后续需要时改回 true 即可。
+  static const bool _showRegenerateButton = false;
+
   final String? imageUrl;
+  final String? videoUrl;
   final VoidCallback? onRegeneratePressed;
 
   const Pet3DGeneratedPage({
     super.key,
     this.imageUrl,
+    this.videoUrl,
     this.onRegeneratePressed,
   });
 
   @override
+  State<Pet3DGeneratedPage> createState() => _Pet3DGeneratedPageState();
+}
+
+class _Pet3DGeneratedPageState extends State<Pet3DGeneratedPage> {
+  Player? _player;
+  VideoController? _controller;
+  bool _videoFailed = false;
+
+  String get _videoUrl => widget.videoUrl?.trim() ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (_videoUrl.isNotEmpty) _initPlayer();
+  }
+
+  Future<void> _initPlayer() async {
+    try {
+      final player = Player();
+      final controller = VideoController(player);
+      _player = player;
+      _controller = controller;
+      player.stream.error.listen((e) {
+        debugPrint('[Pet3DShow] video error: $e');
+        if (mounted) setState(() => _videoFailed = true);
+      });
+      // 静音循环播放展示视频
+      await player.setVolume(0);
+      await player.open(Media(_videoUrl));
+      await player.play();
+      // 播放完成后回到开头继续播放（单条循环）
+      player.stream.completed.listen((completed) {
+        if (completed && mounted && _player != null) {
+          _player!.seek(Duration.zero);
+          _player!.play();
+        }
+      });
+    } catch (e) {
+      debugPrint('[Pet3DShow] initPlayer failed: $e');
+      if (mounted) setState(() => _videoFailed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _player?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final canPlayVideo = _videoUrl.isNotEmpty && !_videoFailed;
     return Scaffold(
       backgroundColor: const Color(0xFFF7F6F7),
       body: SafeArea(
@@ -78,13 +137,27 @@ class Pet3DGeneratedPage extends StatelessWidget {
                   borderRadius: BorderRadius.circular(24),
                   child: AspectRatio(
                     aspectRatio: 1,
-                    child: imageUrl != null && imageUrl!.isNotEmpty
-                        ? Image.network(
-                            imageUrl!,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _defaultImage(),
+                        if (widget.imageUrl != null &&
+                            widget.imageUrl!.isNotEmpty)
+                          Image.network(
+                            widget.imageUrl!,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => _defaultImage(),
-                          )
-                        : _defaultImage(),
+                            errorBuilder: (_, _, _) =>
+                                const SizedBox.shrink(),
+                          ),
+                        if (canPlayVideo && _controller != null)
+                          Video(
+                            controller: _controller!,
+                            fit: BoxFit.cover,
+                            controls: null,
+                            wakelock: false,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -102,51 +175,43 @@ class Pet3DGeneratedPage extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                         color: Color(0xFF222222)),
                   ),
-                  SizedBox(height: 12),
-                  Text(
-                    '现在可以进入管家主页，查看它的动态形象。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 14,
-                        color: Color(0xFF8E8E8E),
-                        height: 1.6),
-                  ),
                 ],
               ),
             ),
             const Spacer(),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: GestureDetector(
-                  onTap: onRegeneratePressed ??
-                      () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => Pet3DGenerationPage(
-                            petImageUrl: imageUrl,
+            if (Pet3DGeneratedPage._showRegenerateButton)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: GestureDetector(
+                    onTap: widget.onRegeneratePressed ??
+                        () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => Pet3DGenerationPage(
+                              petImageUrl: widget.imageUrl,
+                            ),
                           ),
                         ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF8E6B84),
+                        borderRadius: BorderRadius.circular(28),
                       ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF8E6B84),
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                    child: const Center(
-                      child: Text(
-                        '重新生成',
-                        style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white),
+                      child: const Center(
+                        child: Text(
+                          '重新生成',
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
             const SizedBox(height: 22),
           ],
         ),

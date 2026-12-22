@@ -6,6 +6,7 @@ import '../../core/router/app_router.dart';
 import '../../core/shop/shop_api.dart';
 import '../../core/shop/shop_models.dart';
 import '../../shared/widgets/confirm_dialog.dart';
+import '../../shared/widgets/empty_view.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'pay_sheet.dart';
 import 'pay_success_page.dart';
@@ -207,7 +208,7 @@ class _OrderListPageState extends State<OrderListPage>
                       child:
                           CircularProgressIndicator(color: ShopColors.pink))
                   : _orders.isEmpty
-                      ? const TEmpty(emptyText: '暂无相关订单')
+                      ? const Center(child: EmptyView(text: '暂无相关订单'))
                       : RefreshIndicator(
                           color: ShopColors.pink,
                           onRefresh: _refresh,

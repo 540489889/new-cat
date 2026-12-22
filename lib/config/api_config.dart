@@ -6,9 +6,9 @@ class ApiConfig {
   ApiConfig._();
 
   /// 接口基础地址
-  /// 开发环境：http://192.168.0.121:8080
+  /// 开发环境：http://192.168.0.121:8080，http://192.168.0.121:8080
   /// 生产环境：https://app.jolipaw.pet
-  static const String baseUrl = 'http://192.168.0.121:8080';
+  static const String baseUrl = 'https://app.jolipaw.pet';
 
   /// LLM（Smart Core）对话服务地址：AI 问答走独立服务，不走 [baseUrl]。
   /// 与 f-cat 保持一致（生产 LLM 服务），不随 [baseUrl] 的开发/生产切换而变。

@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/pet/cates_api.dart';
@@ -250,7 +249,21 @@ class _PetVarietyPageState extends State<PetVarietyPage> {
   }
 
   Widget _defaultAvatar() {
-    return Image.asset('assets/images/pet_avatar.png', fit: BoxFit.cover);
+    final isDog = widget.mark.toLowerCase() == 'dog';
+    return Container(
+      // cat-ico 为白色剪影，必须填充品牌色才能在浅底上显示
+      color: const Color(0xFFF6ECEF),
+      alignment: Alignment.center,
+      child: Image.asset(
+        isDog
+            ? 'assets/images/icon/dog-ico.png'
+            : 'assets/images/icon/cat-ico.png',
+        width: 24,
+        height: 24,
+        fit: BoxFit.contain,
+        color: ShopColors.pink,
+      ),
+    );
   }
 
   Widget _breedRow(BreedItem b) {

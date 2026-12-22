@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_html/flutter_html.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/router/app_router.dart';
@@ -242,6 +243,26 @@ class _GoodsDetailPageState extends State<GoodsDetailPage> {
               ],
             ),
           ),
+          if (p.detail.trim().isNotEmpty) ...[
+            const SizedBox(height: 12),
+            // 商品详情富文本（接口 detail 字段为 HTML）
+            // 使用 flutter_html 纯 Flutter 渲染，不再内嵌 WebView：
+            // 部分华为机型（VizWebView 渲染线程）在 PlatformView 里渲染 HTML
+            // 会触发 SIGTRAP 闪退。
+            _whiteCard(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              child: Html(
+                data: p.detail,
+                style: {
+                  'body': Style(
+                    margin: Margins.zero,
+                    padding: HtmlPaddings.zero,
+                    lineHeight: LineHeight.number(1.5),
+                  ),
+                },
+              ),
+            ),
+          ],
         ],
       ),
     );

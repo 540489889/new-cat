@@ -2,7 +2,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/health/health_api.dart';
 import '../../core/pet/pet_state.dart';
+import '../../core/router/app_router.dart';
+import '../../shared/widgets/empty_view.dart';
+import '../../shared/widgets/no_pet_guide.dart';
+import 'health_anomaly_detail_page.dart';
+import 'health_anomaly_list_page.dart';
+import 'health_care_page.dart';
+import 'health_report_detail_page.dart';
+import 'health_report_list_page.dart';
+import 'today_metrics_page.dart';
 import 'vital_records_page.dart';
 
 /// 健康页：本周健康概览 + 功能入口宫格 + 今日状态 + 近期异常 + 护理提醒 + AI 问答浮条。
@@ -45,6 +55,13 @@ class _HealthPageState extends State<HealthPage> {
   /// 标题栏右侧头像据此淡入，与折叠头联动。
   final ValueNotifier<double> _fold = ValueNotifier<double>(0);
 
+  /// 健康概览接口数据；为 null 时页面展示设计稿占位数据。
+  HealthOverview? _overview;
+
+  /// 是否已触发首次加载，以及当前加载对应的宠物 id。
+  bool _started = false;
+  int? _loadedPetId;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +73,12 @@ class _HealthPageState extends State<HealthPage> {
               .clamp(0.0, 1.0);
       if ((_fold.value - t).abs() > 0.01) _fold.value = t;
     });
+    // 直接进入本页时兜底触发宠物列表加载（首页通常会先触发，内部有防重入）
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pet = context.read<PetState>();
+      if (!pet.isLoaded) pet.loadPets();
+    });
   }
 
   @override
@@ -65,10 +88,37 @@ class _HealthPageState extends State<HealthPage> {
     super.dispose();
   }
 
+  Future<void> _loadOverview(int? petId) async {
+    final res = await HealthApi.fetchOverview(petId: petId);
+    if (!mounted) return;
+    if (res.isSuccess && res.overview != null) {
+      setState(() => _overview = res.overview);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final topInset = MediaQuery.of(context).padding.top;
     final bottomInset = MediaQuery.of(context).padding.bottom;
+
+    // 新用户还没有宠物：整页切为添加引导空态，避免展示设计稿假数据；
+    // 宠物列表未就绪前也不发起概览请求（避免 petId=null 的无效请求）。
+    final petState = context.watch<PetState>();
+    if (petState.isLoaded && petState.isEmpty) {
+      return _HealthEmptyPage(topInset: topInset, bottomInset: bottomInset);
+    }
+
+    // 切换宠物后重新拉取健康概览（与今日集锦一致）
+    final petId = petState.selectedPet?.id;
+    if (petState.isLoaded &&
+        petId != null &&
+        (!_started || petId != _loadedPetId)) {
+      _started = true;
+      _loadedPetId = petId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadOverview(petId);
+      });
+    }
     // extendBody 下 padding.bottom 已含底部胶囊 TabBar 整体高度，
     // 只需再让出 AI 浮条（48）+ 上下间距
     final bottomPad = bottomInset + 76.0;
@@ -106,11 +156,14 @@ class _HealthPageState extends State<HealthPage> {
                     delegate: SliverChildListDelegate([
                       // 注意：这里刻意不用 const —— const 无参实例在热重载时会被
                       // 判定为 identical 而跳过整个子树重建，导致改动不生效
-                      _WeeklyCard(),
+                      _WeeklyCard(overview: _overview),
                       _EntryGrid(),
-                      const _TodayCard(),
-                      const _AbnormalCard(),
-                      const _CareCard(),
+                      _TodayCard(overview: _overview),
+                      _AbnormalCard(
+                        overview: _overview,
+                        onRefresh: () => _loadOverview(_loadedPetId),
+                      ),
+                      _CareCard(overview: _overview),
                     ]),
                   ),
                 ),
@@ -124,8 +177,175 @@ class _HealthPageState extends State<HealthPage> {
             left: 16,
             right: 16,
             bottom: bottomInset + 8,
-            child: const _AiBar(),
+            // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
+              child: const _AiBar(),
+            ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 无宠物空态页：保留顶部「健康」标题栏 + 添加引导卡 + 功能预告。
+/// 添加宠物成功后 [PetState] 通知刷新，本页自动切回正常健康视图并拉取概览。
+class _HealthEmptyPage extends StatelessWidget {
+  const _HealthEmptyPage({required this.topInset, required this.bottomInset});
+
+  final double topInset;
+  final double bottomInset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: HealthPage._bg,
+      body: Stack(
+        children: [
+          // 顶部背景图：与正常状态同款，铺到标题栏 + 头像区高度
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: topInset + HealthPage._topBgHeight,
+            child: Image.asset(
+              'assets/images/icon/top_bg2.png',
+              fit: BoxFit.fill,
+            ),
+          ),
+          Positioned.fill(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.only(bottom: bottomInset + 96),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(height: topInset),
+                  SizedBox(
+                    height: HealthPage._titleBarHeight,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '健康',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: NoPetGuide(
+                      title: '添加宠物后开启健康守护',
+                      description: '绑定设备后，可查看爱宠的饮水、进食、如厕数据与健康提醒。',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: _HealthPreviewCard(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // 底部 AI 问答浮条：与正常状态保持一致
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: bottomInset + 8,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
+              child: const _AiBar(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 无宠物时的功能预告卡：告诉新用户添加宠物后能获得什么。
+class _HealthPreviewCard extends StatelessWidget {
+  const _HealthPreviewCard();
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      (Icons.water_drop_outlined, '日常监测', '饮水、进食、如厕数据一屏掌握'),
+      (Icons.notifications_active_outlined, '异常提醒', '健康指标出现异常时及时提醒'),
+      (Icons.assignment_outlined, '健康周报', '每周健康总结与日常护理建议'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '添加宠物后你可以',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: HealthPage._ink,
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: HealthPage._iconBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    items[i].$1,
+                    size: 18,
+                    color: HealthPage._iconInk,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        items[i].$2,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: HealthPage._ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        items[i].$3,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: HealthPage._sub,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -530,7 +750,13 @@ class _CardHeader extends StatelessWidget {
   final String title;
   final String? note;
   final String action;
-  const _CardHeader({required this.title, this.note, required this.action});
+  final VoidCallback? onTap;
+  const _CardHeader({
+    required this.title,
+    this.note,
+    required this.action,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -561,16 +787,20 @@ class _CardHeader extends StatelessWidget {
         ),
         const Spacer(),
         // 右侧「详情 ›」整体垂直居中
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              action,
-              style: const TextStyle(fontSize: 11, color: HealthPage._sub),
-            ),
-            const Icon(Icons.chevron_right, size: 14, color: HealthPage._sub),
-          ],
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                action,
+                style: const TextStyle(fontSize: 11, color: HealthPage._sub),
+              ),
+              const Icon(Icons.chevron_right, size: 14, color: HealthPage._sub),
+            ],
+          ),
         ),
       ],
     );
@@ -600,19 +830,79 @@ class _Tag extends StatelessWidget {
   }
 }
 
+/// 把 `2026-08-05` 格式化成 `8月5日`；解析失败返回原串。
+String _monthDay(String date) {
+  final m = RegExp(r'^\d{4}-(\d{1,2})-(\d{1,2})').firstMatch(date);
+  if (m == null) return date;
+  return '${int.parse(m.group(1)!)}月${int.parse(m.group(2)!)}日';
+}
+
+/// 展示数值去掉多余小数：180.0 → 180，1.5 → 1.5。
+String _fmtNum(double v) {
+  if (v == v.roundToDouble()) return v.toInt().toString();
+  return v.toString();
+}
+
 /// 本周健康概览卡。
 class _WeeklyCard extends StatelessWidget {
-  const _WeeklyCard();
+  const _WeeklyCard({this.overview});
+
+  final HealthOverview? overview;
 
   @override
   Widget build(BuildContext context) {
     // 概览行开头展示当前宠物昵称（如「超级神虎」）
     final petName = context.watch<PetState>().selectedPet?.nickname ?? '';
+    final weekly = overview?.weekly;
+    final range = overview?.weekRange;
+    final note = (range != null &&
+            range.start.isNotEmpty &&
+            range.end.isNotEmpty)
+        ? '${_monthDay(range.start)} 至 ${_monthDay(range.end)}'
+        : null;
+    var summary = weekly?.summary ?? '';
+    if (summary.isEmpty) summary = '本周整体稳定，状态良好～';
+    // 接口 summary 已带宠物昵称前缀时去掉，避免与左侧昵称重复
+    if (petName.isNotEmpty && summary.startsWith(petName)) {
+      summary = summary.substring(petName.length).trim();
+    }
+    final statusText = (weekly?.statusTag.text.isNotEmpty ?? false)
+        ? weekly!.statusTag.text
+        : '完美状态';
+    final statusGood = _isGoodStatus(weekly?.statusTag.code ?? 'PERFECT');
+    final highlights = weekly?.highlights ?? const <WeeklyHighlight>[];
+    final bullets = highlights.isNotEmpty
+        ? highlights
+        : const [
+            WeeklyHighlight(
+              level: 'GOOD',
+              text: '饮水量较上周增加 8%，已恢复到日常范围。',
+            ),
+            WeeklyHighlight(level: 'WARN', text: '周三出现一次进食量偏低，次日恢复。'),
+          ];
+    final reportId = int.tryParse(weekly?.reportId ?? '') ?? 0;
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _CardHeader(title: '本周健康', note: '9月5日 至 8月11日', action: '详情'),
+          _CardHeader(
+            title: '本周健康',
+            note: note,
+            action: '详情',
+            onTap: () {
+              if (reportId > 0) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => HealthReportDetailPage(reportId: reportId),
+                  ),
+                );
+              } else {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const HealthReportListPage()),
+                );
+              }
+            },
+          ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -627,43 +917,68 @@ class _WeeklyCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
               ],
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '本周整体稳定，状态良好～',
-                  style: TextStyle(fontSize: 11, color: HealthPage._sub),
+                  summary,
+                  style: const TextStyle(fontSize: 11, color: HealthPage._sub),
                 ),
               ),
-              const _Tag(
-                '完美状态',
-                bg: HealthPage._goodBg,
-                ink: HealthPage._goodInk,
+              _Tag(
+                statusText,
+                bg: statusGood ? HealthPage._goodBg : HealthPage._warnBg,
+                ink: statusGood ? HealthPage._goodInk : HealthPage._warnInk,
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          // 参考稿：两条要点放在浅米色圆角内衬容器里
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF7F4E8),
-              borderRadius: BorderRadius.circular(10),
+          if (bullets.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            // 参考稿：要点放在浅米色圆角内衬容器里
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7F4E8),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < bullets.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 8),
+                    _Bullet(
+                      color: _highlightColor(bullets[i].level),
+                      text: bullets[i].text,
+                    ),
+                  ],
+                ],
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                _Bullet(
-                  color: HealthPage._goodInk,
-                  text: '饮水量较上周增加 8%，已恢复到日常范围。',
-                ),
-                SizedBox(height: 8),
-                _Bullet(color: HealthPage._warnInk, text: '周三出现一次进食量偏低，次日恢复。'),
-              ],
-            ),
-          ),
+          ],
         ],
       ),
     );
+  }
+}
+
+/// 状态码是否属于「良好」类（PERFECT / GOOD / NORMAL 等）。
+bool _isGoodStatus(String code) {
+  final c = code.toUpperCase();
+  return c.isEmpty || c == 'PERFECT' || c == 'GOOD' || c == 'NORMAL';
+}
+
+/// 本周要点的圆点颜色：GOOD 绿、WARN/BAD 橙、INFO 紫。
+Color _highlightColor(String level) {
+  switch (level.toUpperCase()) {
+    case 'GOOD':
+    case 'PERFECT':
+      return HealthPage._goodInk;
+    case 'WARN':
+    case 'WARNING':
+    case 'BAD':
+    case 'ALERT':
+      return HealthPage._warnInk;
+    default:
+      return HealthPage._iconInk;
   }
 }
 
@@ -801,69 +1116,85 @@ class _EntryGrid extends StatelessWidget {
                 child: Column(
                   children: [
                     Expanded(
-                      child: card(
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  titleRow('健康/护理'),
-                                  const SizedBox(height: 4),
-                                  subText('清洁/疫苗/用药'),
-                                ],
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const HealthCarePage(),
+                          ),
+                        ),
+                        child: card(
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    titleRow('健康/护理'),
+                                    const SizedBox(height: 4),
+                                    subText('清洁/疫苗/用药'),
+                                  ],
+                                ),
                               ),
-                            ),
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE5F3EE),
-                                borderRadius: BorderRadius.circular(13),
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE5F3EE),
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                                alignment: Alignment.center,
+                                child: Image.asset(
+                                  'assets/images/icon/m-b2.png',
+                                  width: 26,
+                                  height: 26,
+                                ),
                               ),
-                              alignment: Alignment.center,
-                              child: Image.asset(
-                                'assets/images/icon/m-b2.png',
-                                width: 26,
-                                height: 26,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(height: 10),
                     Expanded(
-                      child: card(
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  titleRow('智能报告'),
-                                  const SizedBox(height: 4),
-                                  subText('周报/月报/年报'),
-                                ],
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const HealthReportListPage(),
+                          ),
+                        ),
+                        child: card(
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    titleRow('智能报告'),
+                                    const SizedBox(height: 4),
+                                    subText('周报/月报/年报'),
+                                  ],
+                                ),
                               ),
-                            ),
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF2EDF4),
-                                borderRadius: BorderRadius.circular(13),
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF2EDF4),
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                                alignment: Alignment.center,
+                                child: Image.asset(
+                                  'assets/images/icon/m-b3.png',
+                                  width: 26,
+                                  height: 26,
+                                ),
                               ),
-                              alignment: Alignment.center,
-                              child: Image.asset(
-                                'assets/images/icon/m-b3.png',
-                                width: 26,
-                                height: 26,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -878,50 +1209,158 @@ class _EntryGrid extends StatelessWidget {
   }
 }
 
+/// 指标展示配置：标题 / 图标 / 图标底色 / 数值标签。
+({String title, String icon, Color iconBg, String valueLabel})
+_metricStyle(String metric) {
+  switch (metric) {
+    case 'WATER':
+      return (
+        title: '饮水',
+        icon: 'assets/images/icon/m-c1.png',
+        iconBg: const Color(0xFF80BFD0),
+        valueLabel: '饮水量',
+      );
+    case 'FOOD':
+      return (
+        title: '进食',
+        icon: 'assets/images/icon/m-c2.png',
+        iconBg: const Color(0xFFE8B99F),
+        valueLabel: '进食量',
+      );
+    case 'EXERCISE':
+      return (
+        title: '运动',
+        icon: 'assets/images/icon/m-c3.png',
+        iconBg: const Color(0xFF82BFA9),
+        valueLabel: '最近一次',
+      );
+    default:
+      return (
+        title: metric,
+        icon: 'assets/images/icon/m-c1.png',
+        iconBg: const Color(0xFF80BFD0),
+        valueLabel: '数值',
+      );
+  }
+}
+
+/// 根据基准范围判断今日指标状态标签。
+_Tag _metricTag(LatestMetric metric, HealthBaseline? baseline) {
+  final v = metric.value;
+  final isExercise = metric.metric == 'EXERCISE';
+  var warn = false;
+  String text = isExercise ? '稳定' : '正常';
+  if (v != null && baseline != null) {
+    if (baseline.min != null && v < baseline.min!) {
+      warn = true;
+      text = '偏少';
+    } else if (baseline.max != null && v > baseline.max!) {
+      warn = true;
+      text = '偏高';
+    }
+  }
+  return _Tag(
+    text,
+    bg: warn ? HealthPage._warnBg : HealthPage._goodBg,
+    ink: warn ? HealthPage._warnInk : HealthPage._goodInk,
+  );
+}
+
 /// 今日状态卡：饮水 / 进食 / 运动 三项实时数据。
 class _TodayCard extends StatelessWidget {
-  const _TodayCard();
+  const _TodayCard({this.overview});
+
+  final HealthOverview? overview;
 
   @override
   Widget build(BuildContext context) {
     // 分隔线：1px 逻辑像素，适中不透明度 → 清晰可见的细发丝线（不过粗也不过淡）
     Widget divider() => Container(height: 1, color: const Color(0x66F1EAE4));
+    final metrics = overview?.latestMetrics ?? const <LatestMetric>[];
+    final rows = <Widget>[];
+    if (metrics.isEmpty && overview == null) {
+      // 接口未返回前先保留设计稿占位行
+      rows.addAll([
+        const _TodayRow(
+          icon: 'assets/images/icon/m-c1.png',
+          iconBg: Color(0xFF80BFD0),
+          title: '饮水',
+          note: '来自饮水器 A',
+          tag: _Tag('正常', bg: HealthPage._goodBg, ink: HealthPage._goodInk),
+          stats: [('饮水量', '180ml'), ('次数', '6')],
+        ),
+        const SizedBox(height: 12),
+        divider(),
+        const SizedBox(height: 12),
+        const _TodayRow(
+          icon: 'assets/images/icon/m-c2.png',
+          iconBg: Color(0xFFE8B99F),
+          title: '进食',
+          note: '粮仓 A 为主',
+          tag: _Tag('偏少', bg: HealthPage._warnBg, ink: HealthPage._warnInk),
+          stats: [('进食量', '180g'), ('次数', '3')],
+        ),
+        const SizedBox(height: 12),
+        divider(),
+        const SizedBox(height: 12),
+        const _TodayRow(
+          icon: 'assets/images/icon/m-c3.png',
+          iconBg: Color(0xFF82BFA9),
+          title: '运动',
+          note: '来自摄像头 A',
+          tag: _Tag('稳定', bg: HealthPage._goodBg, ink: HealthPage._goodInk),
+          stats: [('最近一次', '1.5h')],
+        ),
+      ]);
+    } else {
+      for (var i = 0; i < metrics.length; i++) {
+        final m = metrics[i];
+        final style = _metricStyle(m.metric);
+        final valueStr = m.value == null
+            ? '--'
+            : '${_fmtNum(m.value!)}${m.unit}';
+        final stats = <(String, String)>[
+          (style.valueLabel, valueStr),
+          if (m.count != null) ('次数', '${m.count}'),
+        ];
+        if (i > 0) {
+          rows.addAll([
+            const SizedBox(height: 12),
+            divider(),
+            const SizedBox(height: 12),
+          ]);
+        }
+        rows.add(
+          _TodayRow(
+            icon: style.icon,
+            iconBg: style.iconBg,
+            title: style.title,
+            note: m.sourceText,
+            tag: _metricTag(m, overview?.baselineOf(m.metric)),
+            stats: stats,
+          ),
+        );
+      }
+    }
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _CardHeader(title: '今日状态', action: '历史数据'),
-          const SizedBox(height: 12),
-          const _TodayRow(
-            icon: 'assets/images/icon/m-c1.png',
-            iconBg: Color(0xFF80BFD0),
-            title: '饮水',
-            note: '来自饮水器 A',
-            tag: _Tag('正常', bg: HealthPage._goodBg, ink: HealthPage._goodInk),
-            stats: [('饮水量', '180ml'), ('次数', '6')],
+          _CardHeader(
+            title: '今日状态',
+            action: '历史数据',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const TodayMetricsPage()),
+            ),
           ),
           const SizedBox(height: 12),
-          divider(),
-          const SizedBox(height: 12),
-          const _TodayRow(
-            icon: 'assets/images/icon/m-c2.png',
-            iconBg: Color(0xFFE8B99F),
-            title: '进食',
-            note: '粮仓 A 为主',
-            tag: _Tag('偏少', bg: HealthPage._warnBg, ink: HealthPage._warnInk),
-            stats: [('饮水量', '180g'), ('次数', '3')],
-          ),
-          const SizedBox(height: 12),
-          divider(),
-          const SizedBox(height: 12),
-          const _TodayRow(
-            icon: 'assets/images/icon/m-c3.png',
-            iconBg: Color(0xFF82BFA9),
-            title: '运动',
-            note: '来自摄像头 A',
-            tag: _Tag('稳定', bg: HealthPage._goodBg, ink: HealthPage._goodInk),
-            stats: [('最近一次', '1.5h')],
-          ),
+          if (rows.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: EmptyView(text: '暂无今日数据', compact: true)),
+            )
+          else
+            ...rows,
         ],
       ),
     );
@@ -1029,60 +1468,132 @@ class _TodayRow extends StatelessWidget {
   }
 }
 
+/// 异常状态标签配色：已恢复等用绿，待处理等用橙。
+_Tag _anomalyTag(HealthTag status) {
+  final code = status.code.toUpperCase();
+  final good = code == 'RECOVERED' || code == 'RESOLVED' || code == 'CLOSED';
+  return _Tag(
+    status.text.isEmpty ? (good ? '已恢复' : '待处理') : status.text,
+    bg: good ? HealthPage._goodBg : HealthPage._warnBg,
+    ink: good ? HealthPage._goodInk : HealthPage._warnInk,
+  );
+}
+
 /// 近期异常卡：异常列表 + 底部「问问AI」按钮。
 class _AbnormalCard extends StatelessWidget {
-  const _AbnormalCard();
+  const _AbnormalCard({this.overview, this.onRefresh});
+
+  final HealthOverview? overview;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
+    final list = overview?.anomalies.list;
+    final items = list ?? const <HealthAnomaly>[];
+    final useFallback = overview == null;
+    final fallback = const <HealthAnomaly>[
+      HealthAnomaly(
+        anomalyId: '0',
+        title: '进食量降低',
+        description: '8月2日进食仅28g，远低于日均58g，持续1天已恢复。',
+        occurredDate: '2026-09-28',
+        statusTag: HealthTag(code: 'RECOVERED', text: '已恢复'),
+      ),
+      HealthAnomaly(
+        anomalyId: '1',
+        title: '饮水离线',
+        description: '智能饮水机离线24小时，期间无饮水数据，设备数据持续异常，需人工处理。',
+        occurredDate: '2026-09-28',
+        statusTag: HealthTag(code: 'PENDING', text: '待处理'),
+      ),
+    ];
+    final display = useFallback ? fallback : items;
+    final askTarget = display.isNotEmpty ? display.first : null;
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _CardHeader(title: '近期异常', action: '全部'),
-          const SizedBox(height: 12),
-          const _AbnormalItem(
-            dotAsset: 'assets/images/icon/lb-ico.png',
-            title: '进食量降低',
-            tag: _Tag('已恢复', bg: HealthPage._goodBg, ink: HealthPage._goodInk),
-            body: '8月2日进食仅28g，远低于日均58g，持续1天已恢复。',
-            date: '2026-09-28',
+          _CardHeader(
+            title: '近期异常',
+            action: '全部',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const HealthAnomalyListPage(),
+              ),
+            ),
           ),
           const SizedBox(height: 12),
-          const _AbnormalItem(
-            dotAsset: 'assets/images/icon/lb-ico.png',
-            title: '饮水离线',
-            tag: _Tag('待处理', bg: HealthPage._warnBg, ink: HealthPage._warnInk),
-            body: '智能饮水机离线24小时，期间无饮水数据，设备数据持续异常，需人工处理。',
-            date: '2026-09-28',
-          ),
+          if (display.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: EmptyView(text: '暂无异常', compact: true)),
+            )
+          else
+            for (var i = 0; i < display.length; i++) ...[
+              if (i > 0) const SizedBox(height: 12),
+              _AbnormalItem(
+                dotAsset: 'assets/images/icon/lb-ico.png',
+                title: display[i].title,
+                tag: _anomalyTag(display[i].statusTag),
+                body: display[i].description,
+                date: display[i].occurredDate,
+                onTap: () => Navigator.of(context)
+                    .push(
+                      MaterialPageRoute(
+                        builder: (_) => HealthAnomalyDetailPage(
+                          anomalyId: display[i].id,
+                          initial: display[i],
+                        ),
+                      ),
+                    )
+                    .then((_) => onRefresh?.call()),
+              ),
+            ],
           const SizedBox(height: 12),
           // 问问AI 按钮
           Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: HealthPage._iconBg,
-                borderRadius: BorderRadius.circular(20),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pushNamed(
+                AppRoutes.aiChat,
+                arguments: {
+                  if (askTarget != null) 'contextType': 'ANOMALY',
+                  if (askTarget != null) 'contextId': askTarget.anomalyId,
+                  if (askTarget != null)
+                    'question':
+                        '帮我分析最近的异常：${askTarget.title}'
+                        '（${askTarget.occurredDate}）：${askTarget.description}'
+                        '可能的原因是什么？应该怎么处理？',
+                },
               ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.auto_awesome,
-                    size: 14,
-                    color: HealthPage._iconInk,
-                  ),
-                  SizedBox(width: 6),
-                  Text(
-                    '问问AI',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: HealthPage._iconBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.auto_awesome,
+                      size: 14,
                       color: HealthPage._iconInk,
                     ),
-                  ),
-                ],
+                    SizedBox(width: 6),
+                    Text(
+                      '问问AI',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: HealthPage._iconInk,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1099,17 +1610,19 @@ class _AbnormalItem extends StatelessWidget {
   final _Tag tag;
   final String body;
   final String date;
+  final VoidCallback? onTap;
   const _AbnormalItem({
     required this.dotAsset,
     required this.title,
     required this.tag,
     required this.body,
     required this.date,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
@@ -1144,71 +1657,160 @@ class _AbnormalItem extends StatelessWidget {
         ),
       ],
     );
+    return onTap == null
+        ? content
+        : GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: content,
+          );
   }
+}
+
+/// 护理提醒的图标与分类标题：careType 优先，其次 category。
+({String iconAsset, String title}) _careStyle(HealthReminder reminder) {
+  switch (reminder.careType.toUpperCase()) {
+    case 'VACCINE':
+      return (iconAsset: 'assets/images/icon/w-1.png', title: '健康');
+    case 'DEWORM':
+      return (iconAsset: 'assets/images/icon/w-2.png', title: '清洁');
+    case 'NAIL_TRIM':
+      return (iconAsset: 'assets/images/icon/w-3.png', title: '洗护');
+    default:
+      break;
+  }
+  switch (reminder.category.toUpperCase()) {
+    case 'HEALTH':
+      return (iconAsset: 'assets/images/icon/w-1.png', title: '健康');
+    case 'GROOMING':
+      return (iconAsset: 'assets/images/icon/w-3.png', title: '洗护');
+    default:
+      return (iconAsset: 'assets/images/icon/w-1.png', title: '护理');
+  }
+}
+
+/// 护理提醒状态标签：已过期/即将到期用橙，其余用绿。
+_Tag _careTag(HealthTag status) {
+  final code = status.code.toUpperCase();
+  final warn = code == 'EXPIRED' || code == 'EXPIRING' || code == 'PENDING';
+  return _Tag(
+    status.text.isEmpty ? (warn ? '即将到期' : '正常') : status.text,
+    bg: warn ? HealthPage._warnBg : HealthPage._goodBg,
+    ink: warn ? HealthPage._warnInk : HealthPage._goodInk,
+  );
 }
 
 /// 护理提醒卡：疫苗 / 清洁 / 洗护 列表。
 class _CareCard extends StatelessWidget {
-  const _CareCard();
+  const _CareCard({this.overview});
+
+  final HealthOverview? overview;
 
   @override
   Widget build(BuildContext context) {
     // 分隔线：与「今日状态」卡同款的 1px 细发丝线
     Widget divider() => Container(height: 1, color: const Color(0x66F1EAE4));
+    final reminders = overview?.reminders;
+    final useFallback = overview == null;
+    final display = useFallback
+        ? const <HealthReminder>[
+            HealthReminder(
+              reminderId: '0',
+              title: '猫三联疫苗',
+              careType: 'VACCINE',
+              category: 'HEALTH',
+              dueDate: '2026-09-28',
+              statusTag: HealthTag(code: 'EXPIRING', text: '即将过期'),
+            ),
+            HealthReminder(
+              reminderId: '1',
+              title: '驱虫 Rachel',
+              careType: 'DEWORM',
+              category: 'HEALTH',
+              dueDate: '2026-09-28',
+              statusTag: HealthTag(code: 'EXPIRING', text: '即将过期'),
+            ),
+            HealthReminder(
+              reminderId: '2',
+              title: '修剪指甲',
+              careType: 'NAIL_TRIM',
+              category: 'GROOMING',
+              dueDate: '2026-09-28',
+              statusTag: HealthTag(code: 'EXPIRING', text: '即将过期'),
+            ),
+          ]
+        : reminders?.list ?? const <HealthReminder>[];
+    final moreCount = useFallback ? 8 : (reminders?.moreCount ?? 0);
+    void openCare() {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const HealthCarePage(initialStatus: 'EXPIRING'),
+        ),
+      );
+    }
+
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _CardHeader(title: '护理提醒', action: '全部'),
+          _CardHeader(title: '护理提醒', action: '全部', onTap: openCare),
           const SizedBox(height: 12),
-          const _CareRow(
-            iconAsset: 'assets/images/icon/w-1.png',
-            title: '健康',
-            sub: '猫三联疫苗',
-            date: '2026-09-28',
-          ),
-          const SizedBox(height: 12),
-          divider(),
-          const SizedBox(height: 12),
-          const _CareRow(
-            iconAsset: 'assets/images/icon/w-2.png',
-            title: '清洁',
-            sub: '驱虫 Rachel',
-            date: '2026-09-28',
-          ),
-          const SizedBox(height: 12),
-          divider(),
-          const SizedBox(height: 12),
-          const _CareRow(
-            iconAsset: 'assets/images/icon/w-3.png',
-            title: '洗护',
-            sub: '修剪指甲',
-            date: '2026-09-28',
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: Text(
-              '还有 8 项护理待关注',
-              style: const TextStyle(fontSize: 10, color: HealthPage._sub),
+          if (display.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: EmptyView(text: '暂无护理提醒', compact: true)),
+            )
+          else
+            for (var i = 0; i < display.length; i++) ...[
+              if (i > 0) ...[
+                const SizedBox(height: 12),
+                divider(),
+                const SizedBox(height: 12),
+              ],
+              Builder(builder: (_) {
+                final r = display[i];
+                final style = _careStyle(r);
+                return _CareRow(
+                  iconAsset: style.iconAsset,
+                  title: style.title,
+                  sub: r.title,
+                  date: r.dueDate,
+                  tag: _careTag(r.statusTag),
+                );
+              }),
+            ],
+          if (moreCount > 0) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: openCare,
+                child: Text(
+                  '还有 $moreCount 项值得关注',
+                  style: const TextStyle(fontSize: 10, color: HealthPage._sub),
+                ),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// 护理提醒单行：圆底图标 + 标题/副标 + 右侧「即将过期」标签和日期。
+/// 护理提醒单行：圆底图标 + 标题/副标 + 右侧状态标签和日期。
 class _CareRow extends StatelessWidget {
   final String iconAsset; // 前置图标资源路径
   final String title;
   final String sub;
   final String date;
+  final _Tag tag;
   const _CareRow({
     required this.iconAsset,
     required this.title,
     required this.sub,
     required this.date,
+    required this.tag,
   });
 
   @override
@@ -1249,11 +1851,7 @@ class _CareRow extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            const _Tag(
-              '即将过期',
-              bg: HealthPage._warnBg,
-              ink: HealthPage._warnInk,
-            ),
+            tag,
             const SizedBox(height: 3),
             Text(
               date,
@@ -1297,12 +1895,6 @@ class _AiBar extends StatelessWidget {
               style: TextStyle(fontSize: 13, color: Color(0xFF6B5E63)),
             ),
           ),
-          Image.asset(
-            'assets/images/icon/voice-ico.png',
-            width: 20,
-            height: 20,
-          ),
-          const SizedBox(width: 8),
           Container(
             width: 36,
             height: 36,

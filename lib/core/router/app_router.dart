@@ -5,7 +5,10 @@ import '../../features/components/components_page.dart';
 import '../../config/api_config.dart';
 import '../../features/family/family_edit_page.dart';
 import '../../features/family/family_page.dart';
+import '../../features/home/ai_daily_list_page.dart';
+import '../../features/legal/account_cancellation_agreement_page.dart';
 import '../../features/legal/legal_page.dart';
+import '../../features/legal/value_added_agreement_page.dart';
 import '../../features/login/bind_mobile_page.dart';
 import '../../features/login/forget_password_page.dart';
 import '../../features/demo/demo_detail_page.dart';
@@ -18,10 +21,13 @@ import '../../features/member/notification_settings_page.dart';
 import '../../features/member/user_profile_page.dart';
 import '../../features/pet/highlights_page.dart';
 import '../../features/pet/pet_add_guide_page.dart';
+import '../../features/pet/pet_diaries_page.dart';
 import '../../features/pet/pet_detail_page.dart';
 import '../../features/pet/pet_edit_page.dart';
 import '../../features/pet/pet_option_pages.dart';
 import '../../features/pet/pet_variety_page.dart';
+import '../../features/splash/splash_gate.dart';
+import '../../features/pet/real_memory_page.dart';
 import '../../features/service/service_page.dart';
 import '../../features/settings/setting_prefs_page.dart';
 import '../../features/shop/address_page.dart';
@@ -31,7 +37,6 @@ import '../../features/shop/pay_order_page.dart';
 import '../../features/shop/pay_success_page.dart';
 import '../../features/shop/shop_page.dart';
 import '../../shared/widgets/status_bar_style.dart';
-import '../auth/auth_gate.dart';
 import '../family/family_models.dart';
 import '../pet/pet_models.dart';
 import '../shop/shop_models.dart';
@@ -55,11 +60,17 @@ class AppRoutes {
   static const String petVariety = '/pet/select/variety';
   static const String petWeight = '/pet/select/weight';
   static const String highlights = '/pet/highlights';
+  static const String realMemory = '/pet/memories';
+  static const String petDiaries = '/pet/diaries';
   static const String settings = '/settings';
   static const String userProfile = '/member/profile';
   static const String changePassword = '/member/change-password';
   static const String subscribe = '/member/subscribe';
+  static const String valueAddedAgreement = '/member/value-added-agreement';
+  static const String accountCancellationAgreement =
+      '/member/account-cancellation-agreement';
   static const String aiChat = '/ai/chat';
+  static const String aiDailyList = '/home/ai-daily-list';
   static const String noticeSettings = '/member/notice-settings';
   static const String aboutUs = '/member/about';
   static const String userAgreement = '/member/agreement';
@@ -83,7 +94,7 @@ class AppRouter {
     switch (settings.name) {
       case AppRoutes.root:
         return MaterialPageRoute(
-          builder: (_) => const AuthGate(),
+          builder: (_) => const SplashGate(),
           settings: settings,
         );
       case AppRoutes.bindMobile:
@@ -121,7 +132,9 @@ class AppRouter {
         );
       case AppRoutes.petDetail:
         return MaterialPageRoute(
-          builder: (_) => const PetDetailPage(),
+          builder: (_) => PetDetailPage(
+            petId: settings.arguments is int ? settings.arguments! as int : null,
+          ),
           settings: settings,
         );
       case AppRoutes.family:
@@ -198,6 +211,18 @@ class AppRouter {
           builder: (_) => const HighlightsPage(),
           settings: settings,
         );
+      case AppRoutes.petDiaries:
+        return MaterialPageRoute(
+          builder: (_) => PetDiariesPage(
+            petId: settings.arguments is int ? settings.arguments! as int : null,
+          ),
+          settings: settings,
+        );
+      case AppRoutes.realMemory:
+        return MaterialPageRoute(
+          builder: (_) => const RealMemoryPage(),
+          settings: settings,
+        );
       case AppRoutes.settings:
         return MaterialPageRoute(
           builder: (_) => const SettingPrefsPage(),
@@ -208,14 +233,38 @@ class AppRouter {
           builder: (_) => const UserProfilePage(),
           settings: settings,
         );
-      case AppRoutes.aiChat:
+      case AppRoutes.aiDailyList:
         return MaterialPageRoute(
-          builder: (_) => const AiChatPage(),
+          builder: (_) => const AiDailyListPage(),
+          settings: settings,
+        );
+      case AppRoutes.aiChat:
+        // arguments 可为 Map：{contextType, contextId, question}（如从异常「问问AI」进入）
+        final aiArgs = settings.arguments;
+        final Map<String, dynamic> aiCtx = aiArgs is Map
+            ? Map<String, dynamic>.from(aiArgs)
+            : const {};
+        return MaterialPageRoute(
+          builder: (_) => AiChatPage(
+            contextType: aiCtx['contextType']?.toString(),
+            contextId: aiCtx['contextId']?.toString(),
+            initialQuestion: aiCtx['question']?.toString(),
+          ),
           settings: settings,
         );
       case AppRoutes.subscribe:
         return MaterialPageRoute(
           builder: (_) => const SubscribePage(),
+          settings: settings,
+        );
+      case AppRoutes.valueAddedAgreement:
+        return MaterialPageRoute(
+          builder: (_) => const ValueAddedAgreementPage(),
+          settings: settings,
+        );
+      case AppRoutes.accountCancellationAgreement:
+        return MaterialPageRoute<bool>(
+          builder: (_) => const AccountCancellationAgreementPage(),
           settings: settings,
         );
       case AppRoutes.changePassword:

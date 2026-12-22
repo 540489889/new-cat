@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/pet/pet_api.dart';
+import '../../core/pet/pet_models.dart';
 import '../../core/pet/pet_state.dart';
 import '../../core/router/app_router.dart';
+import '../../shared/widgets/empty_view.dart';
 
 /// 宠物详情页：按设计稿还原。
-/// 顶部粉紫渐变标题栏（返回 / 居中标题 / 分享）→ 宠物信息卡（头像+名字+到家日期）
+/// 顶部粉紫渐变标题栏（返回 / 居中标题；分享入口暂隐藏）→ 宠物信息卡（头像+名字+到家日期）
 /// → 宠物画像卡（性格标签）→ 基础资料卡（两列键值对）。
 /// 名字与头像取自当前选中宠物 [PetState]；画像与资料为本地 mock，接入后端后替换。
 ///
@@ -14,9 +18,12 @@ import '../../core/router/app_router.dart';
 /// - 三张卡片依次淡入上移（[_Reveal]）；
 /// - 头像带呼吸光晕，滚动时轻微上浮（视差）；
 /// - 陪伴天数数字滚动递增；
-/// - 返回 / 分享 / 编辑按钮按压回弹。
+/// - 返回 / 编辑按钮按压回弹。
 class PetDetailPage extends StatefulWidget {
-  const PetDetailPage({super.key});
+  const PetDetailPage({super.key, this.petId});
+
+  /// 可选宠物 id；为空时取当前选中宠物
+  final int? petId;
 
   // 设计稿色板（与宠物页/首页统一）
   static const Color _bg = Color(0xFFF5F0EA); // 页面暖米底
@@ -52,6 +59,9 @@ class _PetDetailPageState extends State<PetDetailPage>
   /// 顶部柔光呼吸：驱动两团光斑缓慢上下漂移与明暗变化。
   late final AnimationController _breath;
 
+  /// 详情接口返回的宠物资料；未拿到时回退到列表里的当前选中宠物
+  PetInfo? _detailPet;
+
   @override
   void initState() {
     super.initState();
@@ -59,6 +69,34 @@ class _PetDetailPageState extends State<PetDetailPage>
       vsync: this,
       duration: const Duration(milliseconds: 4200),
     )..repeat(reverse: true);
+    _loadDetail();
+  }
+
+  /// 拉取宠物详情：GET /app/pet/detail/{id}
+  Future<void> _loadDetail() async {
+    final id = widget.petId ?? context.read<PetState>().selectedPet?.id;
+    if (id == null || id <= 0) return;
+    final res = await PetApiService.detail(id);
+    if (!mounted || !res.isSuccess || !res.isMap) return;
+    final data = res.asMap;
+    // 兼容 {pet:{...}} / {petInfo:{...}} / 直接平铺宠物字段
+    final nested =
+        data['pet'] ?? data['petInfo'] ?? data['info'] ?? data['detail'];
+    final map = nested is Map ? Map<String, dynamic>.from(nested) : data;
+    final parsed = PetInfo.fromJson(map);
+    // 接口没返回可用字段时不覆盖已有资料
+    if (parsed.nickname.isEmpty &&
+        parsed.headimg.isEmpty &&
+        parsed.variety.isEmpty) {
+      return;
+    }
+    setState(() => _detailPet = parsed);
+  }
+
+  /// 编辑保存返回：先丢弃旧详情，刷新列表后重新拉详情
+  Future<void> _onPetEdited() async {
+    if (mounted) setState(() => _detailPet = null);
+    await _loadDetail();
   }
 
   @override
@@ -122,6 +160,8 @@ class _PetDetailPageState extends State<PetDetailPage>
   Widget build(BuildContext context) {
     final topInset = MediaQuery.of(context).padding.top;
     final bottomInset = MediaQuery.of(context).padding.bottom;
+    // 详情接口数据优先，未返回时先用列表里的当前选中宠物占位
+    final pet = _detailPet ?? context.watch<PetState>().selectedPet;
 
     return Scaffold(
       backgroundColor: PetDetailPage._bg,
@@ -161,16 +201,16 @@ class _PetDetailPageState extends State<PetDetailPage>
               child: Column(
                 children: [
                   // 刻意不用 const：保证热重载时子树正常重建
-                  _Reveal(child: _ProfileCard(scroll: _scroll)),
+                  _Reveal(child: _ProfileCard(pet: pet, scroll: _scroll)),
                   const SizedBox(height: 12),
                   _Reveal(
                     delay: const Duration(milliseconds: 90),
-                    child: const _PortraitCard(),
+                    child: _PortraitCard(personality: pet?.personality),
                   ),
                   const SizedBox(height: 12),
                   _Reveal(
                     delay: const Duration(milliseconds: 180),
-                    child: const _BaseInfoCard(),
+                    child: _BaseInfoCard(pet: pet, onChanged: _onPetEdited),
                   ),
                 ],
               ),
@@ -189,7 +229,7 @@ class _PetDetailPageState extends State<PetDetailPage>
   }
 }
 
-/// 顶部标题栏：白色圆形返回钮 + 居中白字标题 + 白色胶囊分享钮。
+/// 顶部标题栏：白色圆形返回钮 + 居中白字标题（右侧分享入口暂隐藏）。
 class _Header extends StatelessWidget {
   final double topInset;
   const _Header({required this.topInset});
@@ -238,31 +278,8 @@ class _Header extends StatelessWidget {
                       color: Colors.white)),
             ),
           ),
-          // 分享：白色胶囊按钮
-          _Pressable(
-            onTap: () {}, // TODO: 分享
-            child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Image.asset('assets/images/icon/share-ico.png',
-                      width: 15, height: 15),
-                  const SizedBox(width: 5),
-                  const Text('分享',
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: PetDetailPage._ink)),
-                ],
-              ),
-            ),
-          ),
+          // 分享入口暂时隐藏（保留占位保证标题居中，后续接入分享时恢复）
+          const SizedBox(width: 36),
         ],
       ),
     );
@@ -273,9 +290,12 @@ class _Header extends StatelessWidget {
 /// 去除了轮播，仅静态展示当前选中宠物；保留同心圆装饰（左上 / 右下，同宠物页）。
 /// 这里额外加了头像呼吸光晕、虚线环微摆、滚动视差与天数数字滚动。
 class _ProfileCard extends StatefulWidget {
+  /// 当前宠物资料（详情接口数据或列表项兜底）
+  final PetInfo? pet;
+
   /// 页面滚动控制器：用于头像轻微上浮的视差效果。
   final ScrollController scroll;
-  const _ProfileCard({required this.scroll});
+  const _ProfileCard({required this.pet, required this.scroll});
 
   @override
   State<_ProfileCard> createState() => _ProfileCardState();
@@ -357,18 +377,35 @@ class _ProfileCardState extends State<_ProfileCard>
 
   @override
   Widget build(BuildContext context) {
-    final pet = context.watch<PetState>().selectedPet;
+    final pet = widget.pet;
     final name =
         (pet?.nickname.isNotEmpty == true) ? pet!.nickname : '超级神虎';
     final head = pet?.headimg ?? '';
 
-    // 属性行：品种/性别/年龄/绝育/体重（mock，与宠物页一致）
-    const stats = [
-      (Icons.local_florist, '金渐层'),
-      (Icons.female, '妹妹'),
-      (Icons.cake, '2岁'),
-      (Icons.content_cut, '已绝育'),
-      (Icons.monitor_weight, '3kg'),
+    // 属性行五项取宠物档案字段，未填写时统一占位（与宠物页档案卡同口径）
+    const emptyText = '未填写';
+    final variety =
+        (pet?.variety.isNotEmpty == true) ? pet!.variety : emptyText;
+    final sex = pet?.sex ?? '';
+    final genderIcon = sex == 'male' ? Icons.male : Icons.female;
+    final genderText =
+        sex.isEmpty ? emptyText : (sex == 'male' ? 'GG' : 'MM');
+    final ageLabel = pet?.ageLabel ?? '/';
+    final ageText = ageLabel == '/' ? emptyText : ageLabel;
+    final sterilization = pet?.sterilization ?? '';
+    final sterilizationText = sterilization.isEmpty
+        ? emptyText
+        : (sterilization == 'y' ? '已绝育' : '未绝育');
+    final weight = pet?.weight ?? 0;
+    final weightText = weight <= 0
+        ? emptyText
+        : '${weight == weight.roundToDouble() ? weight.toInt() : weight.toStringAsFixed(1)}kg';
+    final stats = <(IconData, String)>[
+      (Icons.local_florist, variety),
+      (genderIcon, genderText),
+      (Icons.cake, ageText),
+      (Icons.content_cut, sterilizationText),
+      (Icons.monitor_weight, weightText),
     ];
 
     return Container(
@@ -415,9 +452,9 @@ class _ProfileCardState extends State<_ProfileCard>
                         fontWeight: FontWeight.w700,
                         color: PetDetailPage._ink)),
                 const SizedBox(height: 4),
-                // 陪伴天数：数字从 0 滚动到目标值
+                // 陪伴天数：数字从 0 滚动到目标值（按接口 createTime 计算，缺失时沿用 108）
                 TweenAnimationBuilder<int>(
-                  tween: IntTween(begin: 0, end: 108),
+                  tween: IntTween(begin: 0, end: pet?.companionDays ?? 108),
                   duration: const Duration(milliseconds: 1400),
                   curve: Curves.easeOutCubic,
                   builder: (context, days, _) => Text('和$name的第$days天',
@@ -425,33 +462,36 @@ class _ProfileCardState extends State<_ProfileCard>
                           fontSize: 13, color: PetDetailPage._sub)),
                 ),
                 const SizedBox(height: 16),
-                // 属性行：品种/性别/年龄/绝育/体重，均匀分布
+                // 属性行：品种/性别/年龄/绝育/体重（与宠物页档案卡同款：五项等宽、图标在上文字在下）
                 _Reveal(
                   delay: const Duration(milliseconds: 160),
                   dy: 0.12,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (int i = 0; i < stats.length; i++) ...[
-                          if (i > 0) const Spacer(),
-                          Flexible(
-                            child: Row(
+                        for (final s in stats)
+                          Expanded(
+                            child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(stats[i].$1, size: 15, color: _statIcon),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(stats[i].$2,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 14, color: _statText)),
+                                Icon(s.$1, size: 15, color: _statIcon),
+                                const SizedBox(height: 4),
+                                Text(
+                                  s.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: _statText,
+                                    height: 1.2,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -493,51 +533,25 @@ class _DecoRings extends StatelessWidget {
   }
 }
 
-/// 宠物画像卡：性格标签（2×2 + 1 条通栏），数据当前为本地 mock。
+/// 宠物画像卡：summary + 性格标签（两列，奇数落单时通栏）。
+/// 数据来自 `/app/pet/detail/{id}` 的 `personality` 字段。
 class _PortraitCard extends StatelessWidget {
-  const _PortraitCard();
+  final PetPersonality? personality;
+  const _PortraitCard({this.personality});
 
-  // (图标, 图标色, 底色, 标题, 描述)
-  static const List<_Persona> _personas = [
-    _Persona(
-      icon: Icons.dark_mode,
-      color: Color(0xFF8B6FA8),
-      bg: Color(0xFFF3EBF6),
-      title: '夜猫子',
-      desc: '深夜认真巡逻，安静守护小家。',
-    ),
-    _Persona(
-      icon: Icons.explore,
-      color: Color(0xFF4CAF6D),
-      bg: Color(0xFFE9F4EC),
-      title: '小小探险家',
-      desc: '探索新家，好奇心拉满！',
-    ),
-    _Persona(
-      icon: Icons.restaurant,
-      color: Color(0xFFE8975A),
-      bg: Color(0xFFFBEFE3),
-      title: '准时饭搭子',
-      desc: '饭点雷达，精准定位！',
-    ),
-    _Persona(
-      icon: Icons.wb_sunny,
-      color: Color(0xFFF0A24A),
-      bg: Color(0xFFFCF4E3),
-      title: '阳光观察员',
-      desc: '有它陪着，感觉家里都暖了～',
-    ),
-    _Persona(
-      icon: Icons.verified_user,
-      color: Color(0xFF5B8DEF),
-      bg: Color(0xFFEAF1FC),
-      title: '认家小卫士',
-      desc: '熟悉每种声音，只为等你回家。',
-    ),
+  // 标签循环取色（图标色, 底色），沿用设计稿色板
+  static const List<(Color, Color)> _palette = [
+    (Color(0xFF8B6FA8), Color(0xFFF3EBF6)),
+    (Color(0xFF4CAF6D), Color(0xFFE9F4EC)),
+    (Color(0xFFE8975A), Color(0xFFFBEFE3)),
+    (Color(0xFFF0A24A), Color(0xFFFCF4E3)),
+    (Color(0xFF5B8DEF), Color(0xFFEAF1FC)),
   ];
 
   @override
   Widget build(BuildContext context) {
+    final p = personality;
+    final tags = p?.tags ?? const <PetPersonalityTag>[];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -569,75 +583,129 @@ class _PortraitCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          // 2×2 网格（手动布局，避免 GridView 嵌滚动容器测高不准）
-          // IntrinsicHeight 让同行的两个格子按内部最高者等高，且不触发无限高度
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _Reveal(
-                    delay: const Duration(milliseconds: 40),
-                    dy: 0.08,
-                    child: _PersonaTile(data: _personas[0]),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _Reveal(
-                    delay: const Duration(milliseconds: 120),
-                    dy: 0.08,
-                    child: _PersonaTile(data: _personas[1]),
-                  ),
-                ),
-              ],
+          if (p != null && p.summary.isNotEmpty) ...[
+            Text(
+              p.summary,
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.5,
+                color: PetDetailPage._sub,
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _Reveal(
-                    delay: const Duration(milliseconds: 200),
-                    dy: 0.08,
-                    child: _PersonaTile(data: _personas[2]),
+            const SizedBox(height: 12),
+          ],
+          if (tags.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFAF6F4),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: EmptyView(
+                text: p == null ? '画像分析中，敬请期待' : '暂无性格标签',
+                compact: true,
+              ),
+            )
+          else
+            // 每行两个；最后落单的标签通栏（对齐设计稿第 5 条通栏）
+            for (int i = 0; i < tags.length; i += 2) ...[
+              if (i > 0) const SizedBox(height: 10),
+              if (i + 1 < tags.length)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _Reveal(
+                          delay: Duration(milliseconds: 40 + 80 * i),
+                          dy: 0.08,
+                          child: _PersonaTile(
+                            data: _personaFrom(
+                              tags[i],
+                              _palette[i % _palette.length],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _Reveal(
+                          delay: Duration(milliseconds: 120 + 80 * i),
+                          dy: 0.08,
+                          child: _PersonaTile(
+                            data: _personaFrom(
+                              tags[i + 1],
+                              _palette[(i + 1) % _palette.length],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                _Reveal(
+                  delay: Duration(milliseconds: 40 + 80 * i),
+                  dy: 0.08,
+                  child: _PersonaTile(
+                    data: _personaFrom(tags[i], _palette[i % _palette.length]),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _Reveal(
-                    delay: const Duration(milliseconds: 280),
-                    dy: 0.08,
-                    child: _PersonaTile(data: _personas[3]),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          // 通栏标签
-          _Reveal(
-            delay: const Duration(milliseconds: 360),
-            dy: 0.08,
-            child: _PersonaTile(data: _personas[4]),
-          ),
+            ],
         ],
       ),
     );
+  }
+
+  static _Persona _personaFrom(PetPersonalityTag tag, (Color, Color) palette) {
+    return _Persona(
+      icon: _iconFor(tag.key),
+      logo: tag.logo,
+      color: palette.$1,
+      bg: palette.$2,
+      title: tag.name,
+      desc: tag.explanation,
+    );
+  }
+
+  /// key → 兜底 Material 图标（SVG logo 缺失/异常时用）
+  static IconData _iconFor(String key) {
+    switch (key.toLowerCase()) {
+      case 'active':
+        return Icons.bolt_rounded;
+      case 'docile':
+        return Icons.favorite_rounded;
+      case 'curious':
+        return Icons.explore_rounded;
+      case 'foodie':
+        return Icons.restaurant_rounded;
+      case 'sunny':
+        return Icons.wb_sunny_rounded;
+      case 'guard':
+        return Icons.verified_user_rounded;
+      case 'night':
+        return Icons.dark_mode_rounded;
+      default:
+        return Icons.auto_awesome_rounded;
+    }
   }
 }
 
 /// 单个画像标签数据。
 class _Persona {
   final IconData icon;
+
+  /// 后端返回的 SVG 字符串（可为空）
+  final String logo;
   final Color color;
   final Color bg;
   final String title;
   final String desc;
   const _Persona({
     required this.icon,
+    this.logo = '',
     required this.color,
     required this.bg,
     required this.title,
@@ -676,7 +744,7 @@ class _PersonaTile extends StatelessWidget {
               ],
             ),
             alignment: Alignment.center,
-            child: Icon(data.icon, size: 16, color: data.color),
+            child: _logoIcon(),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -688,12 +756,14 @@ class _PersonaTile extends StatelessWidget {
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                         color: PetDetailPage._ink)),
-                const SizedBox(height: 4),
-                Text(data.desc,
-                    style: const TextStyle(
-                        fontSize: 12,
-                        color: PetDetailPage._sub,
-                        height: 1.4)),
+                if (data.desc.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(data.desc,
+                      style: const TextStyle(
+                          fontSize: 12,
+                          color: PetDetailPage._sub,
+                          height: 1.4)),
+                ],
               ],
             ),
           ),
@@ -701,21 +771,66 @@ class _PersonaTile extends StatelessWidget {
       ),
     );
   }
+
+  /// 标签图标：优先渲染后端返回的 SVG 字符串（按标签主色着色），失败/缺失走兜底图标
+  Widget _logoIcon() {
+    final logo = data.logo;
+    if (logo.contains('<svg')) {
+      return SvgPicture.string(
+        logo,
+        width: 16,
+        height: 16,
+        colorFilter: ColorFilter.mode(data.color, BlendMode.srcIn),
+        errorBuilder: (_, _, _) => Icon(data.icon, size: 16, color: data.color),
+      );
+    }
+    return Icon(data.icon, size: 16, color: data.color);
+  }
 }
 
-/// 基础资料卡：标题 + 编辑按钮 + 两列键值对，数据当前为本地 mock。
+/// 基础资料卡：标题 + 编辑按钮 + 两列键值对，数据取当前选中宠物档案。
 class _BaseInfoCard extends StatelessWidget {
-  const _BaseInfoCard();
+  /// 当前宠物资料（详情接口数据或列表项兜底）
+  final PetInfo? pet;
 
-  // 每行两个键值对
-  static const List<List<(String, String)>> _rows = [
-    [('类型', '猫猫'), ('品种', '英国短毛猫')],
-    [('性别', '♂ 公'), ('年龄', '2岁')],
-    [('体重', '3.5kg'), ('绝育', '已绝育')],
-  ];
+  /// 编辑保存返回后触发页面重新拉取详情
+  final Future<void> Function()? onChanged;
+
+  const _BaseInfoCard({this.pet, this.onChanged});
 
   @override
   Widget build(BuildContext context) {
+    final pet = this.pet;
+    const empty = '未填写';
+    final typeText = switch (pet?.type ?? '') {
+      'cat' => '猫猫',
+      'dog' => '狗狗',
+      '' => empty,
+      final t => t,
+    };
+    final variety = (pet?.variety.isNotEmpty == true) ? pet!.variety : empty;
+    final sexText = switch (pet?.sex ?? '') {
+      'male' => '♂ 公',
+      'female' => '♀ 母',
+      '' => empty,
+      final s => s,
+    };
+    final ageLabel = pet?.ageLabel ?? '/';
+    final ageText = ageLabel == '/' ? empty : ageLabel;
+    final weight = pet?.weight ?? 0;
+    final weightText = weight <= 0
+        ? empty
+        : '${weight == weight.roundToDouble() ? weight.toInt() : weight.toStringAsFixed(1)}kg';
+    final sterilization = pet?.sterilization ?? '';
+    final sterilizationText = sterilization.isEmpty
+        ? empty
+        : (sterilization == 'y' ? '已绝育' : '未绝育');
+    // 每行两个键值对
+    final rows = <List<(String, String)>>[
+      [('类型', typeText), ('品种', variety)],
+      [('性别', sexText), ('年龄', ageText)],
+      [('体重', weightText), ('绝育', sterilizationText)],
+    ];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -744,14 +859,16 @@ class _BaseInfoCard extends StatelessWidget {
               _Pressable(
                 onTap: () async {
                   final petState = context.read<PetState>();
-                  final pet = petState.selectedPet;
-                  if (pet == null) return;
+                  // 优先用详情接口返回的宠物数据（含最新 petUserShow 视频字段）
+                  final current = pet ?? petState.selectedPet;
+                  if (current == null) return;
                   final changed = await Navigator.of(context).pushNamed<bool>(
                     AppRoutes.petEdit,
-                    arguments: pet,
+                    arguments: current,
                   );
                   if (changed == true) {
                     await petState.refresh();
+                    await onChanged?.call();
                   }
                 },
                 child: Container(
@@ -770,7 +887,7 @@ class _BaseInfoCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           // 两列键值对
-          for (int i = 0; i < _rows.length; i++) ...[
+          for (int i = 0; i < rows.length; i++) ...[
             if (i > 0) const SizedBox(height: 16),
             _Reveal(
               delay: Duration(milliseconds: 60 * i),
@@ -778,11 +895,11 @@ class _BaseInfoCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (int j = 0; j < _rows[i].length; j++) ...[
+                  for (int j = 0; j < rows[i].length; j++) ...[
                     if (j > 0) const SizedBox(width: 16),
                     Expanded(
                       child: _InfoItem(
-                          label: _rows[i][j].$1, value: _rows[i][j].$2),
+                          label: rows[i][j].$1, value: rows[i][j].$2),
                     ),
                   ],
                 ],

@@ -93,7 +93,10 @@ public class AliAuthPlugin extends FlutterActivity implements FlutterPlugin, Act
         } else {
           carrierName = oneKeyLoginPublic.getCurrentCarrierName();
         }
-        if (carrierName.contains("CMCC")) {
+        // 无 SIM / 未开通时 SDK 可能返回 null，直接 contains 会 NPE 导致 Dart Future 永不完成
+        if (carrierName == null) {
+          carrierName = "获取失败";
+        } else if (carrierName.contains("CMCC")) {
           carrierName = "中国移动";
         } else if (carrierName.contains("CUCC")) {
           carrierName = "中国联通";
@@ -112,6 +115,7 @@ public class AliAuthPlugin extends FlutterActivity implements FlutterPlugin, Act
           if (oneKeyLoginPublic == null || !isDelay) {
             oneKeyLoginPublic = new OneKeyLoginPublic(mActivity, _events, call.arguments);
           }
+          result.success(null);
         }
         break;
       case "login":
@@ -141,10 +145,18 @@ public class AliAuthPlugin extends FlutterActivity implements FlutterPlugin, Act
         isNetEnabled(mContext, result);
         break;
       case "quitPage":
-        oneKeyLoginPublic.quitPage();
+        // initSdk 未成功（或已被释放）时 oneKeyLoginPublic 为 null，直接调用会 NPE 崩溃；
+        // 同时回调 result，避免 Dart 侧 Future 悬挂。
+        if (oneKeyLoginPublic != null) {
+          oneKeyLoginPublic.quitPage();
+        }
+        result.success(null);
         break;
       case "hideLoading":
-        oneKeyLoginPublic.hideLoading();
+        if (oneKeyLoginPublic != null) {
+          oneKeyLoginPublic.hideLoading();
+        }
+        result.success(null);
         break;
       case "openPage":
         if (flutterEngine == null) {

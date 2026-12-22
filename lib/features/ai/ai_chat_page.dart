@@ -12,6 +12,7 @@ import '../../core/http/api_client.dart';
 import '../../core/user/user_state.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/status_bar_style.dart';
+import 'ai_chart.dart';
 
 /// JOLPAW 智能管家（AI 对话）：视觉参考设计稿，逻辑移植自 f-cat 的 `pages/AI/index.dart`。
 ///
@@ -22,7 +23,21 @@ import '../../shared/widgets/status_bar_style.dart';
 ///
 /// 设计稿中的「拍照识别 / 饮食查询 / 麦克风语音」当前没有对应能力，未接入。
 class AiChatPage extends StatefulWidget {
-  const AiChatPage({super.key});
+  const AiChatPage({
+    super.key,
+    this.contextType,
+    this.contextId,
+    this.initialQuestion,
+  });
+
+  /// 上下文类型（如 `ANOMALY`），透传给 Agent 接口。
+  final String? contextType;
+
+  /// 上下文 ID（如异常 `anomalyId`）。
+  final String? contextId;
+
+  /// 进入页面后自动发送的问题文案（如「问问AI」带入的异常信息）。
+  final String? initialQuestion;
 
   @override
   State<AiChatPage> createState() => _AiChatPageState();
@@ -46,13 +61,27 @@ class _AiChatPageState extends State<AiChatPage> {
   String? _llmToken;
   bool _isStreaming = false;
   bool _loaded = false;
+  /// 当前这轮 AI 回复是否已收到 chart 事件（纯图表回复不展示兜底文案）
+  bool _hasChart = false;
+
+  /// 入口带入的问题是否已自动发送，避免重复发送。
+  bool _autoAsked = false;
 
   @override
   void initState() {
     super.initState();
     _inputFocus.addListener(_onInputFocusChanged);
-    _restoreHistory();
+    _bootstrap();
     _preloadLlmToken();
+  }
+
+  Future<void> _bootstrap() async {
+    await _restoreHistory();
+    final question = widget.initialQuestion?.trim();
+    if (!_autoAsked && question != null && question.isNotEmpty) {
+      _autoAsked = true;
+      await _send(question);
+    }
   }
 
   /// 聚焦输入框（键盘弹出）后把消息列表滚到最新，
@@ -104,6 +133,7 @@ class _AiChatPageState extends State<AiChatPage> {
               (e) => _ChatMessage(
                 isUser: e['isUser'] == true,
                 content: e['content']?.toString() ?? '',
+                chartInfo: aiChartFromJson(e['chart']),
               ),
             )
             .toList();
@@ -130,9 +160,14 @@ class _AiChatPageState extends State<AiChatPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = _messages
-          .where((m) => !m.isLoading && m.content.trim().isNotEmpty)
+          .where((m) =>
+              !m.isLoading && (m.content.trim().isNotEmpty || m.chartInfo != null))
           .take(100)
-          .map((m) => {'isUser': m.isUser, 'content': m.content})
+          .map((m) => {
+                'isUser': m.isUser,
+                'content': m.content,
+                if (m.chartInfo != null) 'chart': aiChartToJson(m.chartInfo!),
+              })
           .toList();
       await prefs.setString(_historyKey, jsonEncode(list));
     } catch (_) {
@@ -155,6 +190,7 @@ class _AiChatPageState extends State<AiChatPage> {
     setState(() {
       _messages.clear();
       _aiContent.clear();
+      _hasChart = false;
     });
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -194,6 +230,7 @@ class _AiChatPageState extends State<AiChatPage> {
     _aiContent.clear();
 
     setState(() {
+      _hasChart = false;
       // 正序：用户问题在前，AI 占位在后（列表末尾 = 最新）
       _messages.add(_ChatMessage(isUser: true, content: text));
       _messages.add(_ChatMessage(isUser: false, isLoading: true));
@@ -218,7 +255,14 @@ class _AiChatPageState extends State<AiChatPage> {
       if (auth != null && auth.isNotEmpty) {
         request.headers['Authorization'] = 'Bearer $auth';
       }
-      request.body = jsonEncode({'message': text, 'user_id': ?userId});
+      request.body = jsonEncode({
+        'message': text,
+        'user_id': ?userId,
+        // 「问问AI」入口带入的上下文（如异常详情：ANOMALY + anomalyId）
+        if ((widget.contextType ?? '').isNotEmpty)
+          'context_type': widget.contextType,
+        if ((widget.contextId ?? '').isNotEmpty) 'context_id': widget.contextId,
+      });
 
       final response = await client
           .send(request)
@@ -264,7 +308,7 @@ class _AiChatPageState extends State<AiChatPage> {
         _handleEvent(event, dataBuffer.toString());
       }
       _flushContent();
-      if (_aiContent.toString().trim().isEmpty) {
+      if (_aiContent.toString().trim().isEmpty && !_hasChart) {
         _setAiContent('服务暂时不可用，请稍后重试');
       }
     } catch (e) {
@@ -292,6 +336,22 @@ class _AiChatPageState extends State<AiChatPage> {
       case 'text':
         final chunk = body?['content']?.toString() ?? '';
         if (chunk.isNotEmpty) _appendContent(chunk);
+      case 'chart':
+        final chart = parseAiChartEvent(body);
+        if (chart != null && mounted) {
+          _hasChart = true;
+          setState(() {
+            if (_messages.isNotEmpty && !_messages.last.isUser) {
+              final last = _messages.last;
+              _messages[_messages.length - 1] = _ChatMessage(
+                isUser: false,
+                content: last.content,
+                chartInfo: chart,
+              );
+            }
+          });
+          _scrollToBottom();
+        }
       case 'done':
         _flushContent();
         final reason =
@@ -304,12 +364,12 @@ class _AiChatPageState extends State<AiChatPage> {
         } else if (reason == 'rebuild_failed') {
           _toast('上下文加载失败，仅基于当前消息回答');
         }
-        if (_aiContent.toString().trim().isEmpty) {
+        if (_aiContent.toString().trim().isEmpty && !_hasChart) {
           _setAiContent('操作已完成');
         }
       case 'error':
         _flushContent();
-        if (_aiContent.toString().trim().isEmpty) {
+        if (_aiContent.toString().trim().isEmpty && !_hasChart) {
           _setAiContent('服务暂时不可用，请稍后重试');
         }
       default:
@@ -335,6 +395,7 @@ class _AiChatPageState extends State<AiChatPage> {
         _messages[_messages.length - 1] = _ChatMessage(
           isUser: false,
           content: text,
+          chartInfo: _messages.last.chartInfo,
         );
       }
     });
@@ -348,6 +409,7 @@ class _AiChatPageState extends State<AiChatPage> {
         _messages[_messages.length - 1] = _ChatMessage(
           isUser: false,
           content: text,
+          chartInfo: _messages.last.chartInfo,
         );
       }
     });
@@ -523,11 +585,12 @@ class _AiChatPageState extends State<AiChatPage> {
         ),
       );
     }
-    return _buildAiCard(message.content);
+    return _buildAiCard(message.content, chart: message.chartInfo);
   }
 
-  /// AI 消息：通栏白色圆角卡（与设计稿一致，无气泡尾巴）
-  Widget _buildAiCard(String text) {
+  /// AI 消息：通栏白色圆角卡（与设计稿一致，无气泡尾巴），可内联图表
+  Widget _buildAiCard(String text, {AiChartInfo? chart}) {
+    final hasText = text.trim().isNotEmpty;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -543,9 +606,27 @@ class _AiChatPageState extends State<AiChatPage> {
           ),
         ],
       ),
-      child: Text(
-        text,
-        style: const TextStyle(fontSize: 14.5, height: 1.6, color: _ink),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasText)
+            Text(
+              text,
+              style: const TextStyle(fontSize: 14.5, height: 1.6, color: _ink),
+            ),
+          if (chart != null) ...[
+            if (hasText) const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F7FB),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: AiChartView(info: chart),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -688,11 +769,15 @@ class _ChatMessage {
     required this.isUser,
     this.content = '',
     this.isLoading = false,
+    this.chartInfo,
   });
 
   final bool isUser;
   final String content;
   final bool isLoading;
+
+  /// SSE `chart` 事件附带的内联图表数据
+  final AiChartInfo? chartInfo;
 }
 
 /// 三个点依次缩放，作为「正在思考」的加载态

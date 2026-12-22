@@ -40,6 +40,9 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
   final List<bool> _photoUploading = [false, false, false];
 
   /// 第③步介绍内容（语音识别结果或手动输入），用于提交时一并带给后端。
+  /// 第③步「语音描述」介绍方式开关：当前先隐藏，默认直接走手动填写昵称流程。
+  static const bool _enableVoiceIntro = false;
+
   final _introCtrl = TextEditingController();
   final _introFocus = FocusNode();
   bool _listening = false; // 语音聆听中的 UI 态（无 ASR 依赖时仅作占位）
@@ -82,16 +85,16 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
   }
 
   void _previous() {
-    // 第③步手动模式下，返回键逐层回退：详细信息 → 昵称 → 语音介绍。
-    if (_step == 2 && _manualMode) {
-      setState(() {
-        if (_detailStep) {
-          _detailStep = false;
-        } else {
-          _manualMode = false;
-        }
-      });
-      return;
+    // 第③步：详细信息 → 昵称；语音入口启用时再回退到语音介绍，否则返回上一步（照片）
+    if (_step == 2) {
+      if (_detailStep) {
+        setState(() => _detailStep = false);
+        return;
+      }
+      if (_enableVoiceIntro && _manualMode) {
+        setState(() => _manualMode = false);
+        return;
+      }
     }
     if (_step > 0) {
       setState(() => _step--);
@@ -645,11 +648,11 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
   }
 
   /// ③ 性别 + 绝育
-  /// ③ 介绍宠物：语音介绍 / 手动填昵称两种模式。
+  /// ③ 介绍宠物：手动填昵称流程；语音介绍入口由 [_enableVoiceIntro] 控制（当前隐藏）。
   Widget _introStep() {
-    if (_manualMode && _detailStep) return _detailIntroStep();
-    if (_manualMode) return _manualIntroStep();
-    return _voiceIntroStep();
+    if (_detailStep) return _detailIntroStep();
+    if (_enableVoiceIntro && !_manualMode) return _voiceIntroStep();
+    return _manualIntroStep();
   }
 
   /// ③-a 语音介绍界面（UI 对齐截图）。
@@ -817,8 +820,12 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
                           fontWeight: FontWeight.w700,
                           color: ShopColors.ink)),
                   const SizedBox(height: 8),
-                  const Text('你可以通过语音或手动输入来介绍它',
-                      style: TextStyle(fontSize: 14, color: ShopColors.sub)),
+                  const Text(
+                    _enableVoiceIntro
+                        ? '你可以通过语音或手动输入来介绍它'
+                        : '填写昵称，介绍一下它吧',
+                    style: TextStyle(fontSize: 14, color: ShopColors.sub),
+                  ),
                 ],
               ),
             ),
@@ -928,17 +935,19 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            Center(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _manualMode = false),
-                child: const Text(
-                  '返回语音输入',
-                  style: TextStyle(fontSize: 14, color: ShopColors.sub),
+            if (_enableVoiceIntro) ...[
+              const SizedBox(height: 16),
+              Center(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _manualMode = false),
+                  child: const Text(
+                    '返回语音输入',
+                    style: TextStyle(fontSize: 14, color: ShopColors.sub),
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -964,8 +973,12 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
                           fontWeight: FontWeight.w700,
                           color: ShopColors.ink)),
                   const SizedBox(height: 8),
-                  const Text('你可以通过语音或手动输入来介绍它',
-                      style: TextStyle(fontSize: 14, color: ShopColors.sub)),
+                  const Text(
+                    _enableVoiceIntro
+                        ? '你可以通过语音或手动输入来介绍它'
+                        : '填写昵称，介绍一下它吧',
+                    style: TextStyle(fontSize: 14, color: ShopColors.sub),
+                  ),
                 ],
               ),
             ),
@@ -996,6 +1009,19 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
                   setState(() => _detailSex = v);
                 }),
               ],
+            ),
+            const SizedBox(height: 24),
+            const Text('宠物品种',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: ShopColors.ink)),
+            const SizedBox(height: 12),
+            _detailField(
+              hint: '请选择品种',
+              suffix: '',
+              onTap: _pickVariety,
+              value: _variety.isEmpty ? null : _variety,
             ),
             const SizedBox(height: 24),
             const Text('宠物年龄',
@@ -1056,19 +1082,28 @@ class _PetAddGuidePageState extends State<PetAddGuidePage> {
               width: double.infinity,
               height: 52,
               child: GestureDetector(
-                onTap: _next,
+                onTap: () {
+                  // 验证：必须先在上述「宠物品种」里选择一项
+                  if (_variety.isEmpty) {
+                    TToast.showText('请选择宠物品种', context: context);
+                    return;
+                  }
+                  _next();
+                },
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(26),
                     border: Border.all(color: const Color(0xFFE5DFE3)),
                   ),
-                  child: const Center(
+                  child: Center(
                     child: Text('下一步',
                         style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF8E6B84))),
+                            color: _variety.isEmpty
+                                ? ShopColors.sub
+                                : const Color(0xFF8E6B84))),
                   ),
                 ),
               ),

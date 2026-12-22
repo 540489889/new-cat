@@ -5,6 +5,7 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 import '../../core/shop/shop_api.dart';
 import '../../core/shop/shop_models.dart';
 import '../../shared/widgets/confirm_dialog.dart';
+import '../../shared/widgets/empty_view.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'shop_theme.dart';
 
@@ -80,7 +81,7 @@ class _AddressPageState extends State<AddressPage> {
             ? const Center(
                 child: CircularProgressIndicator(color: ShopColors.pink))
             : _list.isEmpty
-                ? const TEmpty(emptyText: '还没有收货地址')
+                ? const Center(child: EmptyView(text: '还没有收货地址'))
                 : ListView.separated(
                     padding: EdgeInsets.fromLTRB(
                         12, 12, 12, 100 + bottomInset),

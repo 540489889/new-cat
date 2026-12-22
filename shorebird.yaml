@@ -1,0 +1,22 @@
+# This file is used to configure the Shorebird updater used by your app.
+# Learn more at https://docs.shorebird.dev
+
+# This file does not contain any sensitive information and should be checked into version control.
+
+# Your app_id is the unique identifier assigned to your app.
+# It is used to identify your app when requesting patches from Shorebird's servers.
+# It is not a secret and can be shared publicly.
+# 与 f-cat 共用同一个应用(pet.jolipaw.app)；如需独立应用请到 console.shorebird.dev 新建后替换。
+app_id: 1c5062b2-95be-441b-a42e-66dc14e4313e
+
+# 国内网络访问 api.shorebird.dev 经常不可达，通过自建反向代理转发
+# check / events 请求(后端: https://otalehui.daofly.com)。
+# 注意: 只代理 API，补丁包仍从 cdn.shorebird.cloud 下载。
+# 该文件是编译期 asset，修改后必须重新构建并发布基础包。
+base_url: https://otalehui.daofly.com
+
+# auto_update controls if Shorebird should automatically update in the background on launch.
+# If auto_update: false, you will need to use package:shorebird_code_push to trigger updates.
+# https://pub.dev/packages/shorebird_code_push
+# Uncomment the following line to disable automatic updates.
+# auto_update: false

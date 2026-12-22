@@ -31,6 +31,7 @@ class _PetEditPageState extends State<PetEditPage> {
   final _weightCtrl = TextEditingController();
 
   String _headimg = '';
+  Map<String, dynamic>? _petUserShow;
   String _type = 'cat'; // cat / dog
   String _sex = 'male'; // male / female
   String _sterilization = 'n'; // y / n
@@ -49,10 +50,27 @@ class _PetEditPageState extends State<PetEditPage> {
       _varietyCtrl.text = pet.variety;
       _weightCtrl.text = pet.weight > 0 ? pet.weight.toStringAsFixed(1) : '';
       _headimg = pet.headimg;
+      _petUserShow = pet.petUserShow;
       _type = pet.type == 'dog' ? 'dog' : 'cat';
       _sex = pet.sex == 'female' ? 'female' : 'male';
       _sterilization = pet.sterilization == 'y' ? 'y' : 'n';
       _birthday = DateTime.tryParse(pet.birthday);
+      _loadDetailShow(pet.id);
+    }
+  }
+
+  /// 拉取宠物详情，补全 petUserShow（3D 形象视频地址由详情接口返回）。
+  Future<void> _loadDetailShow(int petId) async {
+    if (petId <= 0) return;
+    final res = await PetApiService.detail(petId);
+    if (!mounted || !res.isSuccess || !res.isMap) return;
+    final data = res.asMap;
+    final nested =
+        data['pet'] ?? data['petInfo'] ?? data['info'] ?? data['detail'];
+    final map = nested is Map ? Map<String, dynamic>.from(nested) : data;
+    final parsed = PetInfo.fromJson(map);
+    if (parsed.petUserShow != null) {
+      setState(() => _petUserShow = parsed.petUserShow);
     }
   }
 
@@ -388,13 +406,21 @@ class _PetEditPageState extends State<PetEditPage> {
                       label: '查看3D形象',
                       value: '',
                       labelWidth: 88,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => Pet3DGeneratedPage(
-                            imageUrl: _headimg.isNotEmpty ? _headimg : null,
+                      onTap: () {
+                        final videoUrl = PetInfo.videoUrlFromShow(_petUserShow);
+                        final coverUrl = PetInfo.coverUrlFromShow(_petUserShow);
+                        final imageUrl = coverUrl.isNotEmpty
+                            ? coverUrl
+                            : (_headimg.isNotEmpty ? _headimg : null);
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => Pet3DGeneratedPage(
+                              videoUrl: videoUrl.isEmpty ? null : videoUrl,
+                              imageUrl: imageUrl,
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ],

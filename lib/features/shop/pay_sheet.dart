@@ -11,13 +11,16 @@ import 'shop_theme.dart';
 /// - 微信：直接返回（后端暂未实装微信支付参数）；
 /// - 支付宝：已成功拉起收银台并确认支付。
 /// 返回 null = 用户取消、蒙层关闭或支付失败/取消。
+/// 微信支付入口开关：当前先隐藏，仅保留支付宝。
+const bool _showWechatPay = false;
+
 Future<String?> showPaySheet(
   BuildContext context, {
   required int orderId,
   required String sn,
   required double amount,
 }) async {
-  int payMethod = 0; // 0 微信 / 1 支付宝
+  int payMethod = _showWechatPay ? 0 : 1; // 0 微信 / 1 支付宝
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
@@ -85,14 +88,16 @@ Future<String?> showPaySheet(
                             fontWeight: FontWeight.w600,
                             color: ShopColors.ink)),
                     const SizedBox(height: 14),
-                    _payOption(
-                      imagePath: 'assets/images/icon/pay-1.png',
-                      label: '微信支付',
-                      index: 0,
-                      selected: payMethod,
-                      onSelect: (i) => setSheet(() => payMethod = i),
-                    ),
-                    const SizedBox(height: 12),
+                    if (_showWechatPay) ...[
+                      _payOption(
+                        imagePath: 'assets/images/icon/pay-1.png',
+                        label: '微信支付',
+                        index: 0,
+                        selected: payMethod,
+                        onSelect: (i) => setSheet(() => payMethod = i),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     _payOption(
                       imagePath: 'assets/images/icon/pay-2.png',
                       label: '支付宝',

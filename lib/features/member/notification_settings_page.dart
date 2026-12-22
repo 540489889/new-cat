@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/user/member_api.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 消息设置页（对齐参考项目 f-cat 的 notification_settings.dart）：
@@ -82,16 +82,17 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('消息设置'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator(strokeWidth: 2.4))
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
-                children: [
+        body: Column(
+          children: [
+            const CircleTopBar(title: '消息设置'),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(strokeWidth: 2.4),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                      children: [
                   _Card(
                     child: Column(
                       children: [
@@ -140,8 +141,11 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                       ),
                     ),
                   ),
-                ],
-              ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

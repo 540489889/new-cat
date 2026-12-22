@@ -1,6 +1,7 @@
-import 'package:tdesign_flutter/tdesign_flutter.dart';
+import 'package:flutter/material.dart';
 
 import '../../shared/widgets/app_page.dart';
+import '../../shared/widgets/empty_view.dart';
 
 /// 猫圈：占位页，可替换为社区/动态信息流。
 class CommunityPage extends StatelessWidget {
@@ -8,20 +9,12 @@ class CommunityPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final token = context.tTheme;
-    return AppPage(
+    return const AppPage(
       title: '猫圈',
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(TIcons.usergroup, size: 48, color: token.textColorPlaceholder),
-            SizedBox(height: token.spacer2),
-            Text(
-              '猫圈建设中，敬请期待',
-              style: TextStyle(color: token.textColorSecondary),
-            ),
-          ],
+      body: SizedBox(
+        height: 360,
+        child: Center(
+          child: EmptyView(text: '猫圈建设中，敬请期待'),
         ),
       ),
     );
