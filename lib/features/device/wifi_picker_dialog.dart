@@ -5,7 +5,8 @@ import 'device_theme.dart';
 /// WiFi 网络信息模型
 ///
 /// 封装从 Android 原生 WifiManager 扫描得到的单个 WiFi 网络信息。
-/// 通过 Platform Channel (`com.jolipaw/wifi`) 从 [MainActivity.kt] 获取。
+/// 通过 Platform Channel (`com.flttercat/wifi`) 从 [MainActivity.kt] 获取。
+/// 原生层已过滤为 2.4GHz 并排序（当前 WiFi 优先、信号降序、名称升序）。
 class WifiNetwork {
   /// WiFi 名称 (SSID)
   final String ssid;
@@ -16,7 +17,19 @@ class WifiNetwork {
   /// 加密能力描述（如 "[WPA2-PSK-CCMP][ESS]"）
   final String capabilities;
 
-  WifiNetwork({required this.ssid, required this.rssi, required this.capabilities});
+  /// 频段 (MHz)，2.4GHz 为 2400～2500
+  final int frequency;
+
+  /// 是否为手机当前连接的 WiFi
+  final bool current;
+
+  WifiNetwork({
+    required this.ssid,
+    required this.rssi,
+    required this.capabilities,
+    this.frequency = 0,
+    this.current = false,
+  });
 
   /// 根据信号强度返回对应的 WiFi 信号图标
   ///
@@ -55,7 +68,7 @@ class WifiNetwork {
 /// 通信机制：
 /// - Channel: `com.flttercat/wifi`
 /// - 方法: `scanWifi` — 调用 Android 原生 WifiManager.startScan()
-/// - 返回: `List<Map<String, dynamic>>` (ssid, rssi, capabilities)
+/// - 返回: `List<Map<String, dynamic>>` (ssid, rssi, capabilities, frequency, current)
 class WifiPickerDialog extends StatefulWidget {
   const WifiPickerDialog({super.key});
 
@@ -96,7 +109,8 @@ class _WifiPickerDialogState extends State<WifiPickerDialog> {
   /// 调用原生层扫描 WiFi
   ///
   /// 通过 Platform Channel 调用 Android `WifiManager.startScan()`，
-  /// 扫描结果按信号强度降序排列，已按 SSID 去重。
+  /// 原生层只返回 2.4GHz 网络，按「当前 WiFi 优先 → 信号降序 → 名称升序」排列，
+  /// 同名 SSID 只保留信号最强的一条。
   ///
   /// 错误处理：
   /// - [PlatformException] — 原生层返回的错误（如 WiFi 未开启）
@@ -114,8 +128,10 @@ class _WifiPickerDialogState extends State<WifiPickerDialog> {
         final m = Map<String, dynamic>.from(item);
         return WifiNetwork(
           ssid: m['ssid'] as String,
-          rssi: m['rssi'] as int,
+          rssi: (m['rssi'] as num?)?.toInt() ?? 0,
           capabilities: (m['capabilities'] as String?) ?? '',
+          frequency: (m['frequency'] as num?)?.toInt() ?? 0,
+          current: m['current'] as bool? ?? false,
         );
       }).toList();
       if (mounted) {
@@ -263,9 +279,28 @@ class _WifiPickerDialogState extends State<WifiPickerDialog> {
         final net = _networks![index];
         return ListTile(
           leading: Icon(net.signalIcon, color: DeviceColors.brand),
-          title: Text(net.ssid,
-              style: const TextStyle(fontSize: 14, color: DeviceColors.ink)),
-          subtitle: Text('${net.rssi} dBm',
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(net.ssid,
+                    style: const TextStyle(fontSize: 14, color: DeviceColors.ink)),
+              ),
+              if (net.current) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: DeviceColors.successBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text('当前',
+                      style: TextStyle(
+                          fontSize: 10, color: DeviceColors.success)),
+                ),
+              ],
+            ],
+          ),
+          subtitle: Text('${net.rssi} dBm · 2.4GHz',
               style: const TextStyle(fontSize: 12, color: DeviceColors.sub)),
           trailing: net.isEncrypted
               ? const Icon(Icons.lock, size: 16, color: DeviceColors.sub)

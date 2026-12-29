@@ -2,31 +2,68 @@ import 'dart:convert';
 
 /// 设备信息模型
 ///
-/// 对应 BLE GATT 特征 READ (FFF1) 返回的 JSON 数据。
+/// 对应 BLE GATT 特征 READ (4a500001) 返回的 JSON 数据。
 /// 设备固件返回格式示例：
 /// ```json
-/// {"sn": "WATRPOC00002", "model": "waterer", "fw_ver": "1.0.0"}
+/// {"sn": "WATRWX02EA6D33", "model": "T33", "fw_ver": "1.0.0", "device_type": "waterer"}
 /// ```
 ///
 /// 字段说明：
-/// - [sn] — 设备序列号，全局唯一，格式如 `WATRPOC00002`（WATR=饮水机, POC=原型, 00002=序号）
-/// - [model] — 设备型号，如 `waterer`（饮水机）、`feeder`（喂食器）
+/// - [sn] — 设备序列号，全局唯一，格式 `WATR(?:WX|CR)[0-9A-F]{8}`
+/// - [model] — 设备型号，如 `T33`
 /// - [fwVer] — 固件版本号，语义化版本格式
+/// - [deviceType] — 设备品类，如 `waterer`（饮水机）、`feeder`（喂食器）、`litterbox`（猫砂盆）
 class DeviceInfo {
+  /// T33 设备序列号格式
+  static final RegExp snPattern = RegExp(r'^WATR(?:WX|CR)[0-9A-F]{8}$');
+
   /// 设备序列号，全局唯一标识
   final String sn;
 
-  /// 设备型号（如 "waterer" 表示饮水机）
+  /// 设备型号（如 "T33"）
   final String model;
 
   /// 固件版本号（如 "1.0.0"）
   final String fwVer;
 
+  /// 设备品类（如 "waterer" / "feeder" / "litterbox"）
+  final String deviceType;
+
   DeviceInfo({
     required this.sn,
     required this.model,
     required this.fwVer,
+    this.deviceType = '',
   });
+
+  /// SN 是否符合 T33 协议规范
+  bool get isValidSn => snPattern.hasMatch(sn);
+
+  /// 品类枚举值（用于 /app/home/device/bind/sn 的 deviceType 字段）
+  ///
+  /// 1=喂食器、2=饮水机、3=猫砂盆；无法识别时返回 null，由调用方决定兜底策略。
+  int? get bindDeviceType {
+    switch (deviceType.toLowerCase()) {
+      case 'feeder':
+        return 1;
+      case 'waterer':
+        return 2;
+      case 'litterbox':
+        return 3;
+      default:
+        // 兼容旧固件的 model 字段
+        switch (model.toLowerCase()) {
+          case 'feeder':
+            return 1;
+          case 'waterer':
+            return 2;
+          case 'litterbox':
+            return 3;
+          default:
+            return null;
+        }
+    }
+  }
 
   /// 从 JSON Map 构造实例
   ///
@@ -36,6 +73,7 @@ class DeviceInfo {
       sn: json['sn'] as String? ?? '',
       model: json['model'] as String? ?? '',
       fwVer: json['fw_ver'] as String? ?? '',
+      deviceType: json['device_type'] as String? ?? '',
     );
   }
 
@@ -52,8 +90,10 @@ class DeviceInfo {
         'sn': sn,
         'model': model,
         'fw_ver': fwVer,
+        if (deviceType.isNotEmpty) 'device_type': deviceType,
       };
 
   @override
-  String toString() => 'DeviceInfo(sn: $sn, model: $model, fw: $fwVer)';
+  String toString() =>
+      'DeviceInfo(sn: $sn, model: $model, fw: $fwVer, deviceType: $deviceType)';
 }

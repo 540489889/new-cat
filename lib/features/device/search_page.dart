@@ -82,7 +82,7 @@ class _SearchPageState extends State<SearchPage>
     _startScan();
   }
 
-  /// 启动 BLE 扫描（约 8 秒）
+  /// 启动 BLE 扫描（约 15 秒）
   Future<void> _startScan() async {
     if (!mounted) return;
     setState(() {

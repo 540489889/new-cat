@@ -10,7 +10,7 @@ import 'device_theme.dart';
 /// App 首页，负责：
 /// 1. 请求蓝牙和位置权限
 /// 2. 检查蓝牙适配器状态
-/// 3. 扫描并展示 `PetDevice_` 前缀的设备列表
+/// 3. 扫描并展示 `JOLIPAW_` 前缀（或含 4a500000 服务）的 T33 设备列表
 /// 4. 点击设备后跳转到 [ProvisionPage] 配网页面
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});
@@ -67,8 +67,8 @@ class _ScanPageState extends State<ScanPage> {
 
   /// 启动 BLE 扫描
   ///
-  /// 调用 [BleProvisioningService.scanDevices] 扫描约 8 秒，
-  /// 自动过滤 `PetDevice_` 前缀的设备并去重。
+  /// 调用 [BleProvisioningService.scanDevices] 扫描约 15 秒，
+  /// 自动过滤 `JOLIPAW_` 前缀（或含 4a500000 服务）的设备并去重。
   Future<void> _startScan() async {
     setState(() {
       _isScanning = true;

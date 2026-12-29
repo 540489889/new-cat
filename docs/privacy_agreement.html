@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes" />
+    <title>隐私政策 · 只创宠物</title>
+    <style>
+        .logo{
+            width:30px;
+            height:30px;
+            border-radius:10px;
+        }
+        /* ----- 全局重置 & 字体 ----- */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background: #f7f9fc;
+            color: #1e2a3a;
+            line-height: 1.7;
+            padding: 20px 16px 60px;
+        }
+
+        .container {
+            max-width: 880px;
+            margin: 0 auto;
+            background: #ffffff;
+            border-radius: 24px;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.03);
+            padding: 32px 28px;
+            transition: padding 0.2s ease;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 12px 10px 40px;
+            }
+            .container {
+                padding: 24px 16px;
+                border-radius: 18px;
+            }
+        }
+
+        /* ----- 头部 ----- */
+        .header {
+            border-bottom: 2px solid #eef2f7;
+            padding-bottom: 20px;
+            margin-bottom: 28px;
+        }
+
+        .app-name {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 22px;
+            font-weight: 600;
+            color: #0b2b44;
+            letter-spacing: -0.3px;
+        }
+
+        .app-name .badge {
+            background: #e8edf5;
+            color: #2c5778;
+            font-size: 13px;
+            font-weight: 500;
+            padding: 2px 14px;
+            border-radius: 20px;
+            margin-left: 4px;
+        }
+
+        .version-box {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-top: 10px;
+            gap: 6px 12px;
+        }
+
+        .version-box .version {
+            font-size: 15px;
+            font-weight: 500;
+            color: #2c5778;
+            background: #f0f4fa;
+            padding: 2px 14px;
+            border-radius: 30px;
+            display: inline-block;
+        }
+
+        .version-box .dates {
+            font-size: 14px;
+            color: #5e6f88;
+        }
+
+        /* ----- 引言 / 提示框 ----- */
+        .intro {
+            background: #f2f6fc;
+            border-left: 4px solid #3b7ca5;
+            padding: 16px 20px;
+            border-radius: 12px;
+            margin-bottom: 32px;
+            font-size: 15px;
+            color: #1a3346;
+        }
+
+        .intro strong {
+            color: #1f4b6e;
+        }
+
+        /* ----- 通用标题层级 ----- */
+        h1 {
+            font-size: 26px;
+            font-weight: 700;
+            color: #0b2b44;
+            letter-spacing: -0.5px;
+            margin-bottom: 4px;
+        }
+
+        h2 {
+            font-size: 20px;
+            font-weight: 600;
+            color: #143752;
+            margin: 32px 0 16px 0;
+            padding-bottom: 6px;
+            border-bottom: 1.5px solid #e7edf5;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        h2 .section-num {
+            display: inline-block;
+            background: #dce6f0;
+            color: #1f4b6e;
+            font-size: 15px;
+            font-weight: 600;
+            width: 28px;
+            height: 28px;
+            border-radius: 30px;
+            text-align: center;
+            line-height: 28px;
+            flex-shrink: 0;
+        }
+
+        h3 {
+            font-size: 17px;
+            font-weight: 600;
+            color: #1d3f5a;
+            margin: 24px 0 10px 0;
+        }
+
+        /* ----- 段落 & 列表 ----- */
+        p {
+            margin-bottom: 14px;
+            font-size: 15px;
+            color: #1f3142;
+        }
+
+        ul,
+        ol {
+            margin: 8px 0 16px 22px;
+            padding-left: 6px;
+        }
+
+        li {
+            margin-bottom: 8px;
+            font-size: 15px;
+            color: #1f3142;
+        }
+
+        li strong {
+            color: #1a3f5c;
+        }
+
+        a {
+            color: #1f6a9e;
+            word-break: break-all;
+        }
+
+        /* ----- 表格（权限说明 / SDK 清单） ----- */
+        .data-table-wrap {
+            overflow-x: auto;
+            margin: 16px 0 22px;
+            border-radius: 12px;
+            border: 1px solid #e2eaf3;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14.5px;
+            background: #fafcfe;
+        }
+
+        .data-table th {
+            background: #eef4fa;
+            color: #1f4b6e;
+            font-weight: 600;
+            padding: 12px 14px;
+            text-align: left;
+            border-bottom: 2px solid #d4e0ec;
+            white-space: nowrap;
+        }
+
+        .data-table td {
+            padding: 12px 14px;
+            border-bottom: 1px solid #e7edf5;
+            color: #1f3142;
+            vertical-align: top;
+        }
+
+        .data-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .sdk-table {
+            min-width: 760px;
+        }
+
+        .perm-table {
+            min-width: 620px;
+        }
+
+        @media (max-width: 480px) {
+            .data-table td,
+            .data-table th {
+                padding: 10px 10px;
+                font-size: 13.5px;
+            }
+        }
+
+        /* ----- 卡片样式 (SDK, 权限) ----- */
+        .sdk-list {
+            background: #f5f8fc;
+            border-radius: 12px;
+            padding: 16px 20px;
+            margin: 12px 0 18px;
+            border-left: 4px solid #6d9bc3;
+        }
+
+        .sdk-list p {
+            margin-bottom: 6px;
+        }
+
+        .sdk-list .sdk-item {
+            margin-bottom: 4px;
+            padding-left: 8px;
+        }
+
+        .highlight-box {
+            background: #fef9f0;
+            border: 1px solid #f0e2cc;
+            border-radius: 12px;
+            padding: 16px 20px;
+            margin: 22px 0 18px;
+            font-size: 14.5px;
+            color: #7a5d3c;
+        }
+
+        .highlight-box strong {
+            color: #a66f2e;
+        }
+
+        .highlight-box p {
+            color: #7a5d3c;
+            font-size: 14.5px;
+        }
+
+        .highlight-box p:last-child {
+            margin-bottom: 0;
+        }
+
+        /* ----- 联系方式卡片 ----- */
+        .contact-card {
+            background: #f2f6fc;
+            border-radius: 16px;
+            padding: 20px 24px;
+            margin: 30px 0 12px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px 28px;
+            border: 1px solid #e2eaf3;
+        }
+
+        .contact-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 15px;
+            color: #143752;
+        }
+
+        .contact-item .label {
+            font-weight: 500;
+            color: #3b5f7a;
+            min-width: 60px;
+            white-space: nowrap;
+        }
+
+        .contact-item a {
+            color: #1f6a9e;
+            text-decoration: none;
+            font-weight: 500;
+            border-bottom: 1px dotted transparent;
+            transition: border-color 0.2s;
+        }
+
+        .contact-item a:hover {
+            border-bottom-color: #1f6a9e;
+        }
+
+        /* ----- 底部 footer ----- */
+        .footer-note {
+            margin-top: 36px;
+            padding-top: 20px;
+            border-top: 1px solid #e7edf5;
+            text-align: center;
+            font-size: 13px;
+            color: #6d7f94;
+            letter-spacing: 0.2px;
+        }
+
+        .footer-note strong {
+            color: #2c5778;
+            font-weight: 500;
+        }
+
+        /* ----- 响应式微调 ----- */
+        @media (max-width: 480px) {
+            h1 {
+                font-size: 22px;
+            }
+            h2 {
+                font-size: 18px;
+            }
+            .contact-card {
+                flex-direction: column;
+                gap: 8px;
+                padding: 16px 18px;
+            }
+            .contact-item .label {
+                min-width: 50px;
+            }
+            .intro {
+                padding: 14px 16px;
+                font-size: 14px;
+            }
+            .container {
+                padding: 20px 14px;
+            }
+            ul,
+            ol {
+                margin-left: 16px;
+            }
+            .sdk-list {
+                padding: 14px 16px;
+            }
+        }
+
+        @media print {
+            body {
+                background: white;
+                padding: 0.3in;
+            }
+            .container {
+                box-shadow: none;
+                padding: 0;
+                border-radius: 0;
+            }
+            .data-table-wrap {
+                border-color: #ccc;
+            }
+            .data-table th {
+                background: #eee;
+            }
+            .contact-card {
+                background: #f5f5f5;
+                border-color: #ccc;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+
+        <!-- ====== 头部 ====== -->
+        <div class="header">
+            <div class="app-name">
+                <img class="logo" src="./logo.png" alt="只创宠物" /> 只创宠物 Jolipaw
+                <span class="badge">隐私政策</span>
+            </div>
+            <div class="version-box">
+                <span class="version">版本 2.0</span>
+                <span class="dates">更新日期：2026年12月22日 &nbsp;·&nbsp; 生效日期：2026年12月22日</span>
+            </div>
+        </div>
+
+        <!-- ====== 引言 ====== -->
+        <div class="intro">
+            <p style="margin-bottom:6px;"><strong>欢迎您使用只创宠物（以下简称“本应用”）！</strong></p>
+            <p style="margin-bottom:6px;">本应用由<strong>只创（南京）智能科技有限公司</strong>（以下简称“我们”或“本公司”）运营。我们深知个人信息对您的重要性，将按照《中华人民共和国个人信息保护法》《中华人民共和国网络安全法》《中华人民共和国数据安全法》等法律法规的要求，遵循合法、正当、必要和诚信原则处理您的个人信息。</p>
+            <p style="margin-bottom:6px;">本《隐私政策》向您说明在您使用本应用时，我们如何收集、使用、存储、共享和保护您的个人信息，以及您享有的权利。请您在使用本应用前仔细阅读并充分理解本政策全部内容，<strong>特别是以粗体标示的与您的权益密切相关的条款</strong>。您点击“同意”并开始使用本应用，即表示您已阅读并同意本政策；如您不同意本政策的任何内容，请停止使用本应用。</p>
+            <p style="margin-bottom:0;">本政策不适用于由其他第三方独立提供的服务（包括本应用内跳转或调起的第三方应用或网页），该等服务适用其自身的隐私政策。本政策的制定与解释与我们的《用户协议》相互独立又互为补充。</p>
+        </div>
+
+        <!-- ====== 一、我们收集哪些个人信息及用途 ====== -->
+        <h2><span class="section-num">一</span> 我们收集哪些个人信息及用途</h2>
+
+        <p>我们仅在实现本政策所述业务功能所必需的最小范围内收集和使用您的个人信息。您拒绝提供某项功能所需的个人信息时，不影响您使用本应用的其他功能。具体收集场景、信息类型及用途如下：</p>
+
+        <h3>（一）账号注册、登录与资料维护</h3>
+        <ul>
+            <li><strong>手机号码：</strong>用于手机号验证码登录、本机号码一键登录、账号安全验证、找回密码以及绑定/更换手机号，是使用本应用账号体系的基础信息；</li>
+            <li><strong>短信验证码：</strong>用于登录、身份核验及账号安全操作，仅临时使用，不会长期保存；</li>
+            <li><strong>登录密码：</strong>仅在您选择手机号+密码登录或设置密码时收集，用于登录验证，我们会采取加密等安全措施，不会以明文获取或保存；</li>
+            <li><strong>第三方账号信息：</strong>
+                <ul>
+                    <li><strong>微信登录：</strong>经您授权后，由微信向本应用提供您的头像、昵称及账号唯一标识（openid/unionid 等），用于创建和关联账号；</li>
+                    <li><strong>Apple 登录（iOS 端）：</strong>经您授权后，由 Apple 提供您的用户标识，以及您选择提供的邮箱地址、姓名，用于登录及账号关联；</li>
+                    <li>通过微信、Apple 账号登录后，尚未绑定手机号的，您需要绑定手机号以完成账号创建与安全校验。</li>
+                </ul>
+            </li>
+            <li><strong>个人资料：</strong>您主动填写的头像、昵称、生日（可在“我的 → 个人资料”中查看和修改），用于账号展示与个性化服务。</li>
+        </ul>
+
+        <h3>（二）宠物档案、成长记录与内容上传</h3>
+        <ul>
+            <li><strong>宠物档案信息：</strong>您上传/填写的宠物照片（如正脸、侧身、全身照及头像）、类型（猫/狗）、昵称、品种、性别、生日、体重、绝育情况、宠物介绍等，用于建立宠物档案、生成宠物 3D 形象（使用您上传的宠物照片）及提供 AI 解读等；</li>
+            <li><strong>宠物日记、精彩瞬间与真实回忆：</strong>您上传的照片、视频及附带的文字描述、发布时间，用于记录展示、生成精彩短片等；</li>
+            <li><strong>家庭共享：</strong>家庭名称、家庭头像、家庭邀请码、成员昵称/头像及角色（如您按手机号邀请家庭成员，我们会使用您填写的被邀请人手机号发送邀请）。<strong>请在邀请家庭成员前确保已取得对方同意。</strong></li>
+        </ul>
+
+        <h3>（三）智能设备绑定、配网与设备数据</h3>
+        <ul>
+            <li><strong>蓝牙扫描与连接：</strong>为实现附近智能设备的发现、连接和配网，我们会在您使用该功能时申请蓝牙权限（Android 旧版本系统及部分 iOS 场景下还需位置权限以完成蓝牙扫描），并读取设备序列号（SN）、型号、固件版本，用于识别、绑定和管理您的设备；</li>
+            <li><strong>Wi-Fi 配网信息：</strong>配网时您选择或输入的家中 Wi-Fi 名称（SSID）与密码，<strong>仅通过蓝牙在本机直接传输给智能设备以完成入网，不会上传至我们的服务器</strong>，也不会用于其他用途；</li>
+            <li><strong>设备采集与云端内容：</strong>设备绑定后，由智能设备采集并上传的宠物活动/健康数据、环境数据、抓拍照片、视频及音频（可能包含家居背景画面或人声），用于 AI 日报、健康记录、异常提醒、视频回看与精彩短片等功能。会员视频与短片的云端存储、留存期限按您所购买套餐的约定及页面说明执行。</li>
+        </ul>
+
+        <h3>（四）健康与照护记录</h3>
+        <p>您使用健康管理功能时，我们会收集您记录或由设备采集的宠物体征指标（如体重、体温、心率等，具体以实际展示功能为准）、健康报告、异常提醒及处理记录、照护提醒与照护记录，用于生成健康分析、异常提醒与照护建议。</p>
+
+        <h3>（五）商城购物、支付与会员增值服务</h3>
+        <ul>
+            <li><strong>收货信息：</strong>收货人姓名、手机号码、详细地址（省、市、区及详细地址）、是否默认地址，用于商品发货与订单配送；</li>
+            <li><strong>订单与支付信息：</strong>商品信息、购买数量、订单金额、订单状态及支付结果。您通过支付宝完成支付时，我们会将订单号、金额等支付必要信息提交支付渠道；<strong>我们不会获取您的支付宝账号密码、银行卡号、支付密码等支付凭证信息</strong>；</li>
+            <li><strong>会员增值服务：</strong>套餐类型、会员有效期、订单及支付记录，用于开通、核验及管理您的增值权益。</li>
+        </ul>
+
+        <h3>（六）AI 功能、在线客服与反馈</h3>
+        <ul>
+            <li><strong>AI 问答：</strong>您输入的文本内容及为回答该问题所必需的关联上下文（如宠物档案、健康数据），用于生成回复。请避免在提问中填写与宠物（或您家庭）咨询无关的敏感个人信息；</li>
+            <li><strong>AI 日报与 AI 解读：</strong>基于您的宠物档案、设备采集数据与记录生成。AI 生成内容仅供娱乐与日常照护参考，不构成专业兽医诊断、医疗建议或用药指导；宠物出现健康异常时，请及时咨询执业兽医或前往正规宠物医疗机构；</li>
+            <li><strong>在线客服：</strong>您与客服会话中发送的文字、图片消息、发送时间及已读状态，用于处理您的咨询、售后与投诉；</li>
+            <li><strong>反馈与投诉：</strong>您提交的反馈文字内容、最多 4 张图片及选填的手机号码，用于核实问题并与您联系回访。</li>
+        </ul>
+
+        <h3>（七）设备信息、日志与系统权限说明</h3>
+        <p>为保障本应用正常运行、网络通信安全和故障排查，我们的服务器会自动记录您的<strong>访问 IP 地址、访问时间、请求接口与操作日志</strong>，仅用于安全风控、故障排查和依法留存。<strong>我们不会主动收集或上传您的 IMEI、MAC 地址、Android ID 等设备唯一标识符，不会读取您的通讯录、通话记录、短信，也不会读取您的剪贴板内容</strong>（仅在您点击复制家庭邀请码时将邀请码写入系统剪贴板）。部分第三方 SDK 可能按其隐私政策处理必要信息，详见本政策第二部分。以下为我们在您主动使用对应功能时申请的系统权限：</p>
+
+        <div class="data-table-wrap">
+            <table class="data-table perm-table">
+                <thead>
+                    <tr>
+                        <th>权限/系统能力</th>
+                        <th>使用场景与目的</th>
+                        <th>是否为必需及不开启的影响</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>相机</strong>（拍照/录像）</td>
+                        <td>用于拍摄头像、宠物照片，或上传瞬间、真实回忆、反馈图片；仅在使用对应功能时申请</td>
+                        <td>非必需。不开启时仅无法直接拍摄，您仍可从相册选择已有照片</td>
+                    </tr>
+                    <tr>
+                        <td><strong>相册/存储</strong></td>
+                        <td>选择照片/视频上传；将图片、精彩短片保存到本地相册</td>
+                        <td>非必需。不开启时无法上传/保存相应媒体，不影响浏览等基础功能</td>
+                    </tr>
+                    <tr>
+                        <td><strong>蓝牙</strong>（含附近设备，Android 12+ 为 BLUETOOTH_SCAN/CONNECT）</td>
+                        <td>搜索、连接并为智能设备完成 BLE 配网</td>
+                        <td>绑定/配网智能设备所必需。不开启时无法搜索、绑定或配置设备</td>
+                    </tr>
+                    <tr>
+                        <td><strong>位置</strong>（仅使用期间，Android/iOS）</td>
+                        <td>仅在 Android 系统扫描附近蓝牙设备、获取 Wi-Fi 列表时由系统要求提供；<strong>不用于定位您的实际地理位置，不会上传您的位置信息</strong></td>
+                        <td>非必需。不开启时可能无法搜索附近设备或选择 Wi-Fi，可尝试手动输入 Wi-Fi 名称等方式</td>
+                    </tr>
+                    <tr>
+                        <td><strong>电话状态</strong>（Android，READ_PHONE_STATE）</td>
+                        <td>由一键登录 SDK 用于识别 SIM 卡状态与运营商，以完成本机号码取号；<strong>仅获取运营商/SIM 状态，不读取通话记录、联系人、短信</strong></td>
+                        <td>非必需。不开启时无法使用本机号码一键登录，可使用验证码登录</td>
+                    </tr>
+                    <tr>
+                        <td><strong>网络状态与 Wi-Fi 状态</strong></td>
+                        <td>网络连接与可用性检测、一键登录在 Wi-Fi/蜂窝网络间切换、配网时获取当前 Wi-Fi 列表</td>
+                        <td>基础运行必要。关闭网络后无法使用需联网的功能</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <p>上述权限均仅在您主动使用对应功能时申请，<strong>不会在您同意本政策前或未使用相关功能时提前申请</strong>。您可在手机系统设置或“我的 → 设置”中随时关闭已授予的权限；撤回授权不影响此前基于您的授权所进行的个人信息处理。</p>
+
+        <!-- ====== 二、第三方 SDK 与信息共享 ====== -->
+        <h2><span class="section-num">二</span> 第三方 SDK 与信息共享、转让、公开披露</h2>
+
+        <h3>（一）第三方 SDK 清单</h3>
+        <p>为实现登录、支付等功能，本应用集成了以下第三方 SDK。我们在您同意本政策后才会初始化并调用相关 SDK，且仅在实现对应功能的必要范围内使用。各 SDK 对个人信息的处理同时受其官方隐私政策约束：</p>
+
+        <div class="data-table-wrap">
+            <table class="data-table sdk-table">
+                <thead>
+                    <tr>
+                        <th>SDK 名称 / 提供方</th>
+                        <th>使用目的与功能</th>
+                        <th>收集/处理的个人信息类型</th>
+                        <th>隐私政策链接</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>支付宝客户端 SDK</strong><br />支付宝（杭州）数字服务技术有限公司（支付服务由支付宝支付科技有限公司提供）</td>
+                        <td>实现支付宝支付，保障账户与资金安全、支付服务稳定运行，履行反洗钱、反恐怖融资、反电信网络诈骗等法定义务；支付时需使用设备状态权限与网络连接权限</td>
+                        <td>可变更设备唯一标识（Android ID、OAID、AAID、IDFV、SSID、BSSID 等）、基本设备信息（设备型号、品牌、操作系统、系统设置/属性、设备屏幕密度、传感器列表）、网络信息（IP 地址、网络类型、运营商信息、Wi-Fi 状态/参数/列表）</td>
+                        <td><a href="https://opendocs.alipay.com/common/02kiq3.md" target="_blank" rel="noopener">App 支付宝客户端 SDK 隐私说明</a><br /><a href="https://render.alipay.com/p/c/180021120000000653/index.html?agreementId=AG01000912" target="_blank" rel="noopener">支付宝客户端隐私权政策</a></td>
+                    </tr>
+                    <tr>
+                        <td><strong>阿里云号码认证 SDK</strong><br />阿里巴巴云计算（北京）有限公司</td>
+                        <td>本机号码一键登录与认证（集成三大运营商认证能力）</td>
+                        <td>网络类型、切换 Wi-Fi 和蜂窝网络通道、设备信息（含 IP 地址、设备制造商、设备型号、手机操作系统、SIM 卡信息 SIM State、运营商类型）</td>
+                        <td><a href="https://terms.aliyun.com/legal-agreement/terms/suit_bu1_ali_cloud/suit_bu1_ali_cloud202112211045_86198.html" target="_blank" rel="noopener">号码认证服务隐私权政策</a></td>
+                    </tr>
+                    <tr>
+                        <td><strong>中国移动 移动认证 SDK</strong><br />中移互联网有限公司</td>
+                        <td>识别本机手机号码快速登录，以及查询、分析和风险控制</td>
+                        <td>网络类型、网络地址、运营商类型、本机号码信息、SIM 卡状态、手机设备类型、手机操作系统、硬件厂商</td>
+                        <td><a href="https://wap.cmpassport.com/resources/html/contract.html" target="_blank" rel="noopener">隐私权政策</a></td>
+                    </tr>
+                    <tr>
+                        <td><strong>中国联通 手机号一键登录 SDK</strong><br />中国联合网络通信集团有限公司</td>
+                        <td>识别本机手机号码快速登录及业务风控</td>
+                        <td>网络类型、网络地址、运营商类型、本机手机号、手机设备类型、手机操作系统、硬件厂商</td>
+                        <td><a href="https://msv6.wosms.cn/html/oauth/protocol2.html" target="_blank" rel="noopener">隐私政策</a></td>
+                    </tr>
+                    <tr>
+                        <td><strong>中国电信 天翼账号认证 SDK</strong><br />天翼数字生活科技有限公司</td>
+                        <td>识别本机手机号码快速登录及业务风控</td>
+                        <td>注册手机号码、本机号码、网络连接类型、网络状态信息、网络地址、运营商类型、手机设备类型、手机设备厂商、手机操作系统类型及版本</td>
+                        <td><a href="https://e.189.cn/sdk/agreement/detail.do?appKey=E_189&amp;hidetop=true&amp;returnUrl=" target="_blank" rel="noopener">隐私政策</a></td>
+                    </tr>
+                    <tr>
+                        <td><strong>微信 Open SDK</strong><br />深圳市腾讯计算机系统有限公司</td>
+                        <td>微信登录（同时用于判断设备是否安装微信客户端）</td>
+                        <td>经您授权后由微信提供头像、昵称；设备型号信息（iOS 端，仅存于设备本地）；特定应用安装信息</td>
+                        <td><a href="https://support.weixin.qq.com/cgi-bin/mmsupportacctnodeweb-bin/pages/RYiYJkLOrQwu0nb8" target="_blank" rel="noopener">微信 Open SDK 个人信息处理规则</a></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Sign in with Apple</strong><br />Apple Inc.（仅 iOS 端）</td>
+                        <td>通过 Apple 账号登录与账号关联</td>
+                        <td>Apple 提供的用户标识，以及您选择提供的邮箱地址、姓名</td>
+                        <td><a href="https://www.apple.com/legal/privacy/" target="_blank" rel="noopener">Apple 隐私政策</a></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="highlight-box">
+            <p><strong>关于第三方 SDK 的特别说明：</strong></p>
+            <p>1. 阿里云号码认证 SDK 集成了中国移动、中国联通、中国电信三家运营商的认证能力，您在使用本机号码一键登录前，需在授权页阅读并同意运营商及阿里云服务协议；如您不同意，可改用短信验证码登录。</p>
+            <p>2. 支付宝 SDK 仅在您发起商城订单或增值服务支付时调用；如您未使用支付功能，我们不会主动调用该 SDK。</p>
+            <p>3. 本应用目前<strong>未接入</strong>第三方广告、行为画像或统计分析类 SDK，不会将您的个人信息用于个性化广告推送。如未来接入新的第三方 SDK，我们会及时更新本清单并在必要时另行取得您的同意。</p>
+        </div>
+
+        <h3>（二）信息共享</h3>
+        <p>我们不会出售或出租您的个人信息，也不会向任何无关第三方共享您的个人信息，仅在以下必要情形下进行共享或委托处理：</p>
+        <ul>
+            <li><strong>实现核心功能：</strong>向提供支付、登录、号码认证服务的合作方（见上述 SDK 清单）共享完成该功能所必需的信息；</li>
+            <li><strong>委托技术服务：</strong>我们采用云基础设施服务商提供服务器托管、云存储、音视频处理及 AI 内容生成等技术支持，该等服务商仅能按照我们的指示并在本政策约定范围内处理您的信息；</li>
+            <li><strong>家庭共享：</strong>您创建或加入家庭后，您的宠物档案、设备状态、健康记录、视频及精彩短片等内容会在<strong>同一家庭的成员之间共享</strong>，请谨慎邀请和理解家庭共享范围；</li>
+            <li><strong>法定情形：</strong>为履行法律法规规定的义务，或配合司法机关、政府主管部门依法提出的要求；为保护我们、用户及社会公众的合法权益、防范违法违规行为所必需。</li>
+        </ul>
+        <p>对我们委托处理或共享个人信息的合作方，我们会要求其遵守法律法规及不低于本政策标准的信息保护要求。</p>
+
+        <h3>（三）信息转让</h3>
+        <p>我们不会将您的个人信息转让给任何公司、组织或个人，除非取得您的明确同意，或因合并、分立、解散、被宣告破产等原因需要转移个人信息。在此情形下，我们会告知您接收方的名称和联系方式，并要求接收方继续受本政策约束；接收方变更原有处理目的、处理方式的，将重新取得您的同意。</p>
+
+        <h3>（四）公开披露</h3>
+        <p>我们不会公开披露您的个人信息，除非获得您的明确同意，或法律法规、司法机关或行政机关依法要求披露。</p>
+
+        <!-- ====== 三、信息存储与保护 ====== -->
+        <h2><span class="section-num">三</span> 信息存储与保护</h2>
+
+        <h3>（一）存储地点与期限</h3>
+        <ul>
+            <li><strong>存储地点：</strong>我们在中华人民共和国境内收集和产生的个人信息，存储在中华人民共和国境内。目前我们不会将您的个人信息传输至境外；如未来确需向境外提供，我们将依法向您告知境外接收方及处理情况，并另行取得您的单独同意或依法履行其他法定义务。</li>
+            <li><strong>存储期限：</strong>我们仅在实现本政策所述目的所必需的最短期限内保存您的个人信息，超期后将删除或匿名化处理：
+                <ul>
+                    <li>账号信息及您上传的宠物档案、记录等，在您的账号存续期间保存；您主动删除或注销账号后，我们将及时删除或匿名化处理；</li>
+                    <li>会员视频、精彩短片等云端内容，按照您所选套餐约定的留存时效（如 3 天、7 天等，以购买页面及权益说明为准）到期自动清理；</li>
+                    <li>订单、交易记录及网络日志等，依据《中华人民共和国网络安全法》《中华人民共和国电子商务法》等法律法规要求的期限留存（如网络日志留存不少于六个月，交易记录按法定要求保存）；</li>
+                    <li>账号注销完成后，我们将在 <strong>15 个工作日内</strong>删除或匿名化处理您的账号信息，法律法规另有规定需留存的信息除外。</li>
+                </ul>
+            </li>
+        </ul>
+
+        <h3>（二）安全保护措施</h3>
+        <p>我们采取符合行业标准的安全技术与管理措施保护您的个人信息，防止信息被未经授权访问、泄露、篡改、丢失或滥用，包括但不限于：</p>
+        <ul>
+            <li>数据传输采用 HTTPS/TLS 等加密通道，账号登录态与敏感字段采取加密、脱敏等保护；</li>
+            <li>建立严格的访问权限控制与最小授权机制，仅限必要人员在业务需要范围内访问您的信息；</li>
+            <li>定期开展安全检测与风险评估，制定个人信息安全事件应急预案；</li>
+            <li>若不幸发生个人信息安全事件，我们将按照法律法规要求及时启动应急预案，采取补救措施，并以推送、公告等方式告知您并向有关主管部门报告。</li>
+        </ul>
+        <p>同时，请您妥善保管账号密码、短信验证码及第三方账号授权，不要将账号转借他人使用。因您个人保管不善导致的损失，由您自行承担，但我们将尽力协助您减少损失。</p>
+
+        <!-- ====== 四、您的权利 ====== -->
+        <h2><span class="section-num">四</span> 您的个人信息权利</h2>
+
+        <p>根据法律法规，您对个人信息享有查阅、复制、更正、删除、撤回授权、注销账号、获取副本等权利。您可通过以下方式行使：</p>
+        <ul>
+            <li><strong>查阅与复制：</strong>登录本应用后，可在“我的 → 个人资料”、宠物档案、家庭、健康记录、订单等页面查看相应信息；如需获取信息副本，可通过本政策末尾联系方式提出申请；</li>
+            <li><strong>更正与补充：</strong>可在“我的 → 个人资料”修改头像、昵称、生日，或在宠物编辑、地址编辑等页面修改相应信息；如无法自行修改，可联系我们协助；</li>
+            <li><strong>删除：</strong>您可在应用内删除相关记录、解除设备绑定、删除收货地址等，或联系客服申请删除。在符合法定情形时，我们将及时删除；</li>
+            <li><strong>撤回授权：</strong>可在手机系统设置中关闭已授予的权限（如相机、相册、蓝牙、位置等），或在微信、Apple 的授权管理中解除第三方登录授权。撤回授权后对应功能可能无法使用，但不影响其他功能及此前基于授权已进行的处理；</li>
+            <li><strong>注销账号：</strong>您可通过本应用“我的 → 个人资料 → 注销账户”页面提示的渠道（当前可通过在线客服或本政策末尾邮箱提交），或通过“我的 → 在线客服”提交注销申请。我们将在核验您的身份后 <strong>15 个工作日内</strong>完成处理，并按本政策删除或匿名化处理您的账号信息。注销不可逆，具体条件与后果详见应用内《账号注销协议》；</li>
+            <li><strong>约束自动化决策：</strong>本应用的 AI 问答、AI 日报、健康提醒等功能仅作为照护辅助与内容生成工具，不会对您的个人权益作出具有重大影响的自动化决策。您可随时选择不使用相关功能；</li>
+            <li><strong>投诉与申诉：</strong>如您对我们的个人信息处理有异议或投诉，可通过本政策末尾联系方式联系我们，我们将在收到您的请求并验证身份后 <strong>15 个工作日内</strong>反馈处理结果（法律法规另有规定的从其规定）。您也可依法向网信、市场监管等主管部门投诉或举报。</li>
+        </ul>
+        <p>为保障账号安全，我们在响应您的请求前可能需要验证您的身份；对于合理的请求，我们原则上不收取费用。对无端重复、超出合理限度的请求，我们可能予以拒绝并说明理由。</p>
+
+        <!-- ====== 五、未成年人信息保护 ====== -->
+        <h2><span class="section-num">五</span> 未成年人信息保护</h2>
+        <p>本应用主要面向成年宠物主人提供宠物照护服务，我们不会主动收集不满 14 周岁儿童的个人信息，也不会将儿童个人信息用于与宠物照护无关的用途。若您是未满 18 周岁的未成年人，应在法定监护人的陪同下阅读本政策，并在取得监护人同意后使用本应用；如您为不满 14 周岁的儿童，请勿在未经监护人同意的情况下使用本应用或向我们提供任何个人信息。</p>
+        <p>如我们发现在未事先取得可证实的监护人同意的情况下收集了儿童个人信息，将及时删除相关数据。监护人如发现儿童未经同意使用本应用或提供了信息，可通过本政策末尾联系方式联系我们处理。</p>
+
+        <!-- ====== 六、政策更新 ====== -->
+        <h2><span class="section-num">六</span> 政策更新与通知</h2>
+        <p>我们可能根据法律法规的更新、产品功能调整或运营需要适时修订本隐私政策。修订后的政策将在本应用内或本页面公示，并标明更新日期和生效日期。</p>
+        <p>未经您明确同意，我们不会削减您按照本政策所应享有的权利。对于重大变更（例如个人信息处理目的、方式、范围发生变化，新增第三方共享或 SDK 等），我们会通过应用内弹窗、站内消息等显著方式及时通知您，并在必要时重新取得您的同意。若您不同意更新后的内容，您可停止使用本应用或注销账号；更新生效后您继续使用本应用的，视为您已接受更新后的政策。旧版政策将在本页面归档或按法律要求保存，便于您查阅。</p>
+
+        <!-- ====== 七、联系我们 ====== -->
+        <h2 style="border-bottom: none; margin-top: 40px;">联系我们</h2>
+        <p>如您对本政策或个人信息处理有任何疑问、意见、投诉或权利请求，可通过以下方式联系我们，我们将在验证您的身份后 15 个工作日内予以回复：</p>
+
+        <div class="contact-card">
+            <div class="contact-item">
+                <span class="label">联系邮箱</span>
+                <a href="mailto:g_jolipaw@163.com">g_jolipaw@163.com</a>
+            </div>
+            <div class="contact-item">
+                <span class="label">联系电话</span>
+                <a href="tel:18114715106">181 1471 5106</a>
+            </div>
+            <div class="contact-item">
+                <span class="label">在线客服</span>
+                <span>本应用“我的 → 在线客服”</span>
+            </div>
+            <div class="contact-item">
+                <span class="label">联系地址</span>
+                <span>江苏省南京市溧水区永阳街道高平大街81号</span>
+            </div>
+        </div>
+        <p><strong>个人信息处理者：</strong>只创（南京）智能科技有限公司</p>
+
+        <!-- ====== 八、法律适用与争议解决 ====== -->
+        <h2><span class="section-num">八</span> 法律适用与争议解决</h2>
+        <p>本政策的订立、效力、解释、履行及争议解决均适用中华人民共和国法律（为本政策之目的，不包括香港特别行政区、澳门特别行政区和台湾地区法律）。因本政策或个人信息处理产生的争议，双方应首先友好协商解决；协商不成的，任何一方均可向运营方所在地有管辖权的人民法院提起诉讼。</p>
+
+        <!-- ====== 底部 ====== -->
+        <div class="footer-note">
+            <strong>只创（南京）智能科技有限公司</strong> &nbsp;·&nbsp; 隐私政策 v2.0<br />
+            最后更新：2026年12月22日
+        </div>
+
+    </div>
+
+</body>
+</html>

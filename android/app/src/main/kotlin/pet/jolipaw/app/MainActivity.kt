@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -25,7 +26,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 result.notImplemented()
             }
-        // 设备配网原生 WiFi 扫描（迁移自参考项目 f-cat）
+        // 设备配网原生 WiFi 扫描（对齐 T33 调试 App 的 2.4GHz 过滤与排序）
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WIFI_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -49,10 +50,14 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 扫描周围 WiFi 网络（配网时选择 2.4GHz WiFi）
+     * 扫描周围 2.4GHz WiFi 网络（T33 设备仅支持 2.4GHz / WPA2-PSK）
      *
-     * 通过 WifiManager.startScan() 触发扫描，监听 SCAN_RESULTS_AVAILABLE_ACTION 广播后
-     * 返回按信号强度降序、按 SSID 去重的列表：[{ssid, rssi, capabilities}]。
+     * 过滤规则（对齐 selectPhoneWifiNetworks）：
+     * - 仅保留 frequency ∈ [2400, 2500] 且 SSID 非空的 2.4GHz 网络
+     * - 同名 SSID 只保留信号最强（RSSI 最大）的一条
+     * - 排序：当前连接 WiFi 优先 → RSSI 降序 → SSID 升序
+     *
+     * 返回字段：[{ssid, rssi, capabilities, frequency, current}]
      */
     private fun scanWifi(result: MethodChannel.Result) {
         val wifiManager =
@@ -63,47 +68,82 @@ class MainActivity : FlutterActivity() {
             return
         }
 
+        // 当前连接的 SSID（用于优先置顶），权限不足时返回 null
+        val currentSsid: String? = try {
+            @Suppress("DEPRECATION")
+            wifiManager.connectionInfo?.ssid?.trim('"')?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+
+        fun buildList(): List<Map<String, Any>> {
+            val bestBySsid = HashMap<String, android.net.wifi.ScanResult>()
+            @Suppress("DEPRECATION")
+            for (scan in wifiManager.scanResults) {
+                val ssid = scan.SSID?.trim('"') ?: continue
+                if (ssid.isEmpty() || scan.frequency !in 2400..2500) continue
+                val prev = bestBySsid[ssid]
+                if (prev == null || scan.level > prev.level) {
+                    bestBySsid[ssid] = scan
+                }
+            }
+            return bestBySsid.values
+                .sortedWith(
+                    compareByDescending<android.net.wifi.ScanResult> { it.SSID?.trim('"') == currentSsid }
+                        .thenByDescending { it.level }
+                        .thenBy { it.SSID?.trim('"') ?: "" }
+                )
+                .map { scan ->
+                    mapOf(
+                        "ssid" to (scan.SSID?.trim('"') ?: ""),
+                        "rssi" to scan.level,
+                        "capabilities" to (scan.capabilities ?: ""),
+                        "frequency" to scan.frequency,
+                        "current" to (scan.SSID?.trim('"') == currentSsid)
+                    )
+                }
+        }
+
+        fun register(receiver: BroadcastReceiver) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(
+                    receiver,
+                    IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
+                    Context.RECEIVER_EXPORTED
+                )
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+            }
+        }
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                unregisterReceiver(this)
                 try {
-                    val list = wifiManager.scanResults.mapNotNull { r ->
-                        val ssid = r.SSID?.trim('"') ?: return@mapNotNull null
-                        if (ssid.isEmpty()) return@mapNotNull null
-                        mapOf(
-                            "ssid" to ssid,
-                            "rssi" to r.level,
-                            "capabilities" to (r.capabilities ?: "")
-                        )
-                    }
-                        .sortedByDescending { it["rssi"] as Int }
-                        .distinctBy { it["ssid"] }
-                    result.success(list)
+                    unregisterReceiver(this)
+                } catch (_: Exception) {
+                    // 忽略重复注销
+                }
+                try {
+                    result.success(buildList())
                 } catch (e: Exception) {
                     result.error("SCAN_ERROR", e.message, null)
                 }
             }
         }
 
-        registerReceiver(receiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+        register(receiver)
 
         @Suppress("DEPRECATION")
         val started = wifiManager.startScan()
         if (!started) {
-            unregisterReceiver(receiver)
             try {
-                val list = wifiManager.scanResults.mapNotNull { r ->
-                    val ssid = r.SSID?.trim('"') ?: return@mapNotNull null
-                    if (ssid.isEmpty()) return@mapNotNull null
-                    mapOf(
-                        "ssid" to ssid,
-                        "rssi" to r.level,
-                        "capabilities" to (r.capabilities ?: "")
-                    )
-                }
-                    .sortedByDescending { it["rssi"] as Int }
-                    .distinctBy { it["ssid"] }
-                result.success(list)
+                unregisterReceiver(receiver)
+            } catch (_: Exception) {
+                // 忽略注销异常
+            }
+            try {
+                result.success(buildList())
             } catch (e: Exception) {
                 result.error("SCAN_ERROR", e.message, null)
             }

@@ -11,12 +11,12 @@ import 'device_theme.dart';
 /// - 失败：显示错误图标、失败原因、设备信息，提供「重新配网」和「返回首页」按钮
 ///
 /// 该页面通过 pushReplacement 进入，无法通过返回键回到配网页面。
-/// 设备绑定已在配网点击时触发，此处不再绑定。
+/// 设备绑定在收到有效配网结果时触发，此处不再绑定。
 class ResultPage extends StatelessWidget {
   /// 配网状态结果（包含类型、SN、IP、失败原因等）
   final ProvisionStatus status;
 
-  /// 设备信息（从 FFF1 读取，可能为 null）
+  /// 设备信息（从 4a500001 读取，可能为 null）
   final DeviceInfo? deviceInfo;
 
   /// 绑定设备失败的错误信息（配网成功后展示警告）
@@ -29,7 +29,13 @@ class ResultPage extends StatelessWidget {
     this.bindErrorMessage,
   });
 
-  bool get _isSuccess => status.type == ProvisionStatusType.wifiConnected;
+  bool get _isSuccess =>
+      status.type == ProvisionStatusType.wifiConnected ||
+      status.type == ProvisionStatusType.provisioningComplete;
+
+  String get _failureText => status.type == ProvisionStatusType.unconfirmed
+      ? (status.reason ?? status.failReasonText)
+      : status.failReasonText;
 
   @override
   Widget build(BuildContext context) {
@@ -110,7 +116,7 @@ class ResultPage extends StatelessWidget {
                   border: const Color(0xFFF3DFC6),
                   icon: Icons.error_outline,
                   iconColor: DeviceColors.warnInk,
-                  body: status.failReasonText,
+                  body: _failureText,
                 ),
               ],
               const SizedBox(height: 28),
@@ -137,7 +143,8 @@ class ResultPage extends StatelessWidget {
                     ],
                     if (_isSuccess) ...[
                       _infoRow('IP 地址', status.ip),
-                    ] else if (status.reason != null) ...[
+                    ] else if (status.type != ProvisionStatusType.unconfirmed &&
+                        status.reason != null) ...[
                       _infoRow('错误码', status.reason!),
                       const SizedBox(height: 8),
                       const Text(
