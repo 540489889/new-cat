@@ -5,6 +5,7 @@ import '../../core/http/api_client.dart';
 import '../../core/router/app_router.dart';
 import '../../core/shop/shop_api.dart';
 import '../../core/shop/shop_models.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/empty_view.dart';
 import '../../shared/widgets/status_bar_style.dart';
@@ -186,11 +187,7 @@ class _OrderListPageState extends State<OrderListPage>
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: const Color(0xFFF7F4F2),
-        appBar: TNavBar(
-          title: const Text('我的订单'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '我的订单', inAppBar: true),
         body: Column(
           children: [
             // 状态 Tab（TNavBar 不支持 bottom，放 body 顶部）

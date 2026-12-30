@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/auth/auth_service.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
@@ -20,11 +21,7 @@ class SettingPrefsPage extends StatelessWidget {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('设置'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '设置', inAppBar: true),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
           children: [

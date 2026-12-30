@@ -1,6 +1,7 @@
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/pet/cates_api.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import '../shop/shop_theme.dart';
 
@@ -108,11 +109,7 @@ class _PetVarietyPageState extends State<PetVarietyPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: ShopColors.bg,
-        appBar: TNavBar(
-          title: const Text('选择品种'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '选择品种', inAppBar: true),
         body: _loading
             ? const Center(
                 child: CircularProgressIndicator(color: ShopColors.pink))

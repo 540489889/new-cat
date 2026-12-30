@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 账号注销协议（应用内原生阅读页）。
@@ -119,11 +120,7 @@ class AccountCancellationAgreementPage extends StatelessWidget {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('账号注销协议'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '账号注销协议', inAppBar: true),
         body: Column(
           children: [
             Expanded(

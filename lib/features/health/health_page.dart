@@ -62,6 +62,38 @@ class _HealthPageState extends State<HealthPage> {
   bool _started = false;
   int? _loadedPetId;
 
+  /// 底部 AI 问答浮条是否已隐藏（向下滚动隐藏、向上滚动/回顶显示）
+  bool _aiBarHidden = false;
+
+  /// 上一次滚动偏移与同向累计量（慢速拖动每帧位移很小，需累计到阈值）
+  double _lastScrollPx = 0;
+  double _scrollAccum = 0;
+
+  void _onAiBarScroll() {
+    if (!_scrollController.hasClients) return;
+    final px = _scrollController.position.pixels;
+    final delta = px - _lastScrollPx;
+    _lastScrollPx = px;
+    if (delta == 0) return;
+    if (px <= 8) {
+      _scrollAccum = 0;
+      if (_aiBarHidden) setState(() => _aiBarHidden = false);
+      return;
+    }
+    if ((delta > 0) == (_scrollAccum > 0)) {
+      _scrollAccum += delta;
+    } else {
+      _scrollAccum = delta;
+    }
+    if (_scrollAccum > 16 && !_aiBarHidden) {
+      _scrollAccum = 0;
+      setState(() => _aiBarHidden = true);
+    } else if (_scrollAccum < -12 && _aiBarHidden) {
+      _scrollAccum = 0;
+      setState(() => _aiBarHidden = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +105,7 @@ class _HealthPageState extends State<HealthPage> {
               .clamp(0.0, 1.0);
       if ((_fold.value - t).abs() > 0.01) _fold.value = t;
     });
+    _scrollController.addListener(_onAiBarScroll);
     // 直接进入本页时兜底触发宠物列表加载（首页通常会先触发，内部有防重入）
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -83,6 +116,7 @@ class _HealthPageState extends State<HealthPage> {
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onAiBarScroll);
     _scrollController.dispose();
     _fold.dispose();
     super.dispose();
@@ -170,18 +204,32 @@ class _HealthPageState extends State<HealthPage> {
               ],
             ),
           ),
-          // 底部 AI 问答浮条：紧贴胶囊 TabBar 上方。
+          // 底部 AI 问答浮条：紧贴胶囊 TabBar 上方；
+          // 内容向下滚动时下滑淡出避让内容，向上滚动或回到顶部时重新滑入。
           // 注意 padding.bottom 已含 TabBar 高度（extendBody 注入），
           // 勿再加大偏移，否则浮条会悬到卡片中间形成阴影块
           Positioned(
             left: 16,
             right: 16,
             bottom: bottomInset + 8,
-            // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
-              child: const _AiBar(),
+            child: IgnorePointer(
+              ignoring: _aiBarHidden,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                offset: _aiBarHidden ? const Offset(0, 1.4) : Offset.zero,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _aiBarHidden ? 0 : 1,
+                  // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        Navigator.of(context).pushNamed(AppRoutes.aiChat),
+                    child: const _AiBar(),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -687,37 +735,44 @@ class _PetAvatarCarouselState extends State<_PetAvatarCarousel> {
         ),
       );
     }
-    // 只支持左右滑动切换，点击头像不再跳到下一个
+    // 点击头像或左右滑动切换；程序动画途中忽略逐页回调，避免拉扯
     return SizedBox(
       height: 80,
       child: PageView.builder(
         controller: _pageCtrl,
         itemCount: pets.length,
         clipBehavior: Clip.none,
-        onPageChanged: (i) => _pet?.selectPet(i),
+        onPageChanged: (i) {
+          if (_animatingTo != null) return;
+          pet.selectPet(i);
+        },
         itemBuilder: (_, i) {
           final head = pets[i].headimg;
-          return AnimatedBuilder(
-            animation: _pageCtrl!,
-            builder: (ctx, __) {
-              final page = _pageCtrl!.page ?? pet.selectedIndex.toDouble();
-              final diff = i - page;
-              final scale = (1 - diff.abs() * 0.42).clamp(0.55, 1.0);
-              final angle = diff * 0.12;
-              final ringed = diff.abs() < 0.5; // 仅当前头像带粉色描边
-              return Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.identity()
-                  ..setEntry(3, 2, 0.0016)
-                  ..rotateY(angle),
-                child: Transform.scale(
-                  scale: scale,
-                  child: Center(
-                    child: _PetAvatar(head: head, ringed: ringed, size: 56),
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => pet.selectPet(i),
+            child: AnimatedBuilder(
+              animation: _pageCtrl!,
+              builder: (ctx, __) {
+                final page = _pageCtrl!.page ?? pet.selectedIndex.toDouble();
+                final diff = i - page;
+                final scale = (1 - diff.abs() * 0.42).clamp(0.55, 1.0);
+                final angle = diff * 0.12;
+                final ringed = diff.abs() < 0.5; // 仅当前头像带粉色描边
+                return Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..setEntry(3, 2, 0.0016)
+                    ..rotateY(angle),
+                  child: Transform.scale(
+                    scale: scale,
+                    child: Center(
+                      child: _PetAvatar(head: head, ringed: ringed, size: 56),
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           );
         },
       ),

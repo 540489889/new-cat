@@ -6,6 +6,7 @@ import '../../core/pet/pet_api.dart';
 import '../../core/pet/pet_models.dart';
 import '../../core/pet/pet_state.dart';
 import '../../core/router/app_router.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'pet_3d_generated_page.dart';
 import 'pet_field_edit_page.dart';
@@ -256,28 +257,25 @@ class _PetEditPageState extends State<PetEditPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: ShopColors.bg,
-        appBar: TNavBar(
-          title: Text(_isEdit ? '编辑宠物资料' : '添加宠物'),
-          useDefaultBack: true,
-          useSafeArea: true,
+        appBar: CircleTopBar(
+          title: _isEdit ? '编辑宠物资料' : '添加宠物',
+          inAppBar: true,
           // 编辑态才有删除入口（对齐参考项目 f-cat：右上角红色胶囊按钮）
-          actions: _isEdit
-              ? [
-                  TNavBarItem(
-                    customWidget: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF0F0),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Text('删除',
-                          style: TextStyle(
-                              fontSize: 13, color: Color(0xFFFF4D4F))),
+          trailing: _isEdit
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _showDeleteDialog,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF0F0),
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                    onTap: _showDeleteDialog,
+                    child: const Text('删除',
+                        style: TextStyle(fontSize: 13, color: Color(0xFFFF4D4F))),
                   ),
-                ]
+                )
               : null,
         ),
         body: ListView(

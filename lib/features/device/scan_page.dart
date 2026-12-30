@@ -3,6 +3,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../core/device/ble_provisioning_service.dart';
 import 'provision_page.dart';
+import '../../shared/widgets/circle_top_bar.dart';
+import '../../shared/widgets/status_bar_style.dart';
 import 'device_theme.dart';
 
 /// BLE 设备扫描页面
@@ -67,7 +69,7 @@ class _ScanPageState extends State<ScanPage> {
 
   /// 启动 BLE 扫描
   ///
-  /// 调用 [BleProvisioningService.scanDevices] 扫描约 15 秒，
+  /// 调用 [BleProvisioningService.scanDevices] 扫描最多 5 秒（搜到设备即提前结束），
   /// 自动过滤 `JOLIPAW_` 前缀（或含 4a500000 服务）的设备并去重。
   Future<void> _startScan() async {
     setState(() {
@@ -108,31 +110,22 @@ class _ScanPageState extends State<ScanPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: DeviceColors.bg,
-      appBar: AppBar(
-        title: const Text('扫描设备'),
+    return StatusBarStyle(
+      child: Scaffold(
         backgroundColor: DeviceColors.bg,
-        foregroundColor: DeviceColors.ink,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        titleTextStyle: const TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w600,
-          color: DeviceColors.ink,
-        ),
+        appBar: const CircleTopBar(title: '扫描设备', inAppBar: true),
+        body: _buildBody(),
+        // 扫描进行中时隐藏 FAB，扫描完成后显示“重新扫描”按钮
+        floatingActionButton: _isScanning
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: _startScan,
+                backgroundColor: DeviceColors.brand,
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.refresh),
+                label: const Text('重新扫描'),
+              ),
       ),
-      body: _buildBody(),
-      // 扫描进行中时隐藏 FAB，扫描完成后显示“重新扫描”按钮
-      floatingActionButton: _isScanning
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: _startScan,
-              backgroundColor: DeviceColors.brand,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.refresh),
-              label: const Text('重新扫描'),
-            ),
     );
   }
 

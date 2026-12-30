@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 增值服务协议（应用内原生阅读页）。
@@ -149,11 +150,7 @@ class ValueAddedAgreementPage extends StatelessWidget {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('增值服务协议'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '增值服务协议', inAppBar: true),
         body: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           child: Column(

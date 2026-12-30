@@ -39,9 +39,42 @@ class PetPage extends StatefulWidget {
 class _PetPageState extends State<PetPage> {
   final ScrollController _scrollController = ScrollController();
 
+  /// 底部 AI 问答浮条是否已隐藏（向下滚动隐藏、向上滚动/回顶显示）
+  bool _aiBarHidden = false;
+
+  /// 上一次滚动偏移与同向累计量（慢速拖动每帧位移很小，需累计到阈值）
+  double _lastScrollPx = 0;
+  double _scrollAccum = 0;
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final px = _scrollController.position.pixels;
+    final delta = px - _lastScrollPx;
+    _lastScrollPx = px;
+    if (delta == 0) return;
+    if (px <= 8) {
+      _scrollAccum = 0;
+      if (_aiBarHidden) setState(() => _aiBarHidden = false);
+      return;
+    }
+    if ((delta > 0) == (_scrollAccum > 0)) {
+      _scrollAccum += delta;
+    } else {
+      _scrollAccum = delta;
+    }
+    if (_scrollAccum > 16 && !_aiBarHidden) {
+      _scrollAccum = 0;
+      setState(() => _aiBarHidden = true);
+    } else if (_scrollAccum < -12 && _aiBarHidden) {
+      _scrollAccum = 0;
+      setState(() => _aiBarHidden = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     // 直接进入本页时兜底触发宠物列表加载（首页通常会先触发，内部有防重入）
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -52,6 +85,7 @@ class _PetPageState extends State<PetPage> {
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
@@ -67,6 +101,14 @@ class _PetPageState extends State<PetPage> {
     }
     // extendBody 下 padding.bottom 已含底部胶囊 TabBar 高度，再留少量间距（与健康页一致）
     final bottomPad = bottomInset + 76.0;
+    // 折叠头完整收起所需的滚动距离（不含状态栏，topInset 在 max/min 中抵消）
+    const collapseRange = PetPage._titleBarHeight +
+        _PetHeaderDelegate.cardExtent -
+        _PetHeaderDelegate.miniBarHeight;
+    // 未收起时距视口底部还缺的滚动距离，由「今日集锦」卡片拉伸吸收：
+    // 卡片底部恰好停在 bottomPad 上沿（AI 浮条与 TabBar 所在区），
+    // 既保证折叠能完全收起到迷你栏，又不会在卡片下方露出大片空白背景。
+    final fillExtra = (collapseRange - bottomPad).clamp(0.0, double.infinity);
     return Scaffold(
       backgroundColor: PetPage._bg,
       body: Stack(
@@ -94,32 +136,63 @@ class _PetPageState extends State<PetPage> {
                   pinned: true,
                   delegate: _PetHeaderDelegate(topInset: topInset),
                 ),
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _FeatureGrid(),
+                      _AdventureDiaryCard(),
+                    ],
+                  ),
+                ),
+                // 今日集锦作为最后一张卡参与「撑满视口」计算：
+                // 用 SliverLayoutBuilder 读取前面占用的滚动高度，把卡片最小高度
+                // 设为「视口剩余 + 收起折叠头所需距离」，内容少时由白色卡片撑满，
+                // 而不是露出页面底色。
                 SliverPadding(
                   padding: EdgeInsets.only(bottom: bottomPad),
-                  sliver: SliverToBoxAdapter(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _FeatureGrid(),
-                        _AdventureDiaryCard(),
-                        _HighlightsCard(),
-                      ],
-                    ),
+                  sliver: SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      final missing = constraints.viewportMainAxisExtent -
+                          constraints.precedingScrollExtent +
+                          fillExtra;
+                      return SliverToBoxAdapter(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: missing.clamp(0.0, double.infinity),
+                          ),
+                          child: const _HighlightsCard(),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],
             ),
           ),
-          // 底部 AI 问答浮条：与健康页一致，紧贴胶囊 TabBar 上方
+          // 底部 AI 问答浮条：与健康页一致，紧贴胶囊 TabBar 上方；
+          // 内容向下滚动时下滑淡出避让内容，向上滚动或回到顶部时重新滑入
           Positioned(
             left: 16,
             right: 16,
             bottom: bottomInset + 8,
-            // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
-              child: const _AiBar(),
+            child: IgnorePointer(
+              ignoring: _aiBarHidden,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                offset: _aiBarHidden ? const Offset(0, 1.4) : Offset.zero,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _aiBarHidden ? 0 : 1,
+                  // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
+                    child: const _AiBar(),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -639,7 +712,7 @@ class _PetProfileCardState extends State<_PetProfileCard> {
       child: CircleAvatar(backgroundImage: avatarImg(h)),
     );
 
-    // 头像轮播：3D 封面流，只支持左右滑动切换（点击不切换）；
+    // 头像轮播：3D 封面流，支持点击头像或左右滑动切换；
     // 单宠物退化为静态大头像
     final avatarWidget = pets.isEmpty
         ? bigAvatar(selected?.headimg ?? '')
@@ -649,31 +722,40 @@ class _PetProfileCardState extends State<_PetProfileCard> {
               controller: _pageCtrl,
               itemCount: pets.length,
               clipBehavior: Clip.none,
-              onPageChanged: (i) => petState.selectPet(i),
+              // 程序动画（点击/外部切换）途中忽略逐页回调，避免拉扯
+              onPageChanged: (i) {
+                if (_animatingTo != null) return;
+                petState.selectPet(i);
+              },
               itemBuilder: (_, i) {
                 final head = pets[i].headimg;
-                return AnimatedBuilder(
-                  animation: _pageCtrl!,
-                  builder: (ctx, __) {
-                    final page =
-                        _pageCtrl!.page ?? petState.selectedIndex.toDouble();
-                    final diff = i - page;
-                    // 侧边头像明显缩小（约0.6倍），贴近当前头像，还原设计稿
-                    final scale = (1 - diff.abs() * 0.42).clamp(0.55, 1.0);
-                    // 轻微透视即可，设计稿侧头像基本是平的
-                    final angle = diff * 0.12;
-                    final ringed = diff.abs() < 0.5; // 仅当前头像带粉色描边
-                    return Transform(
-                      alignment: Alignment.center,
-                      transform: Matrix4.identity()
-                        ..setEntry(3, 2, 0.0016) // 透视深度
-                        ..rotateY(angle),
-                      child: Transform.scale(
-                        scale: scale,
-                        child: Center(child: bigAvatar(head, ringed: ringed)),
-                      ),
-                    );
-                  },
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => petState.selectPet(i),
+                  child: AnimatedBuilder(
+                    animation: _pageCtrl!,
+                    builder: (ctx, __) {
+                      final page = _pageCtrl!.page ??
+                          petState.selectedIndex.toDouble();
+                      final diff = i - page;
+                      // 侧边头像明显缩小（约0.6倍），贴近当前头像，还原设计稿
+                      final scale = (1 - diff.abs() * 0.42).clamp(0.55, 1.0);
+                      // 轻微透视即可，设计稿侧头像基本是平的
+                      final angle = diff * 0.12;
+                      final ringed = diff.abs() < 0.5; // 仅当前头像带粉色描边
+                      return Transform(
+                        alignment: Alignment.center,
+                        transform: Matrix4.identity()
+                          ..setEntry(3, 2, 0.0016) // 透视深度
+                          ..rotateY(angle),
+                        child: Transform.scale(
+                          scale: scale,
+                          child:
+                              Center(child: bigAvatar(head, ringed: ringed)),
+                        ),
+                      );
+                    },
+                  ),
                 );
               },
             ),
@@ -1253,6 +1335,14 @@ class _HighlightsCardState extends State<_HighlightsCard> {
     // 首次加载中先隐藏；加载完成即使无数据也保留卡片，标题下方展示「暂无数据」
     if (_loading) return const SizedBox.shrink();
 
+    final header = _CardHeader(
+      title: '今日集锦',
+      onTapAll: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const PetHighlightListPage(),
+        ),
+      ),
+    );
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       padding: const EdgeInsets.all(14),
@@ -1260,31 +1350,29 @@ class _HighlightsCardState extends State<_HighlightsCard> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Column(
-        children: [
-          _CardHeader(
-            title: '今日集锦',
-            onTapAll: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const PetHighlightListPage(),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (items.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: Center(
-                child: EmptyView(text: '暂无数据', compact: true),
-              ),
+      // 卡片被拉伸撑满视口时（内容少），标题固定在顶部、空态内容在卡片内垂直居中；
+      // 有集锦数据时按正常纵向列表排布
+      child: items.isEmpty
+          ? Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned(top: 0, left: 0, right: 0, child: header),
+                const Padding(
+                  padding: EdgeInsets.only(top: 34),
+                  child: EmptyView(text: '暂无数据', compact: true),
+                ),
+              ],
             )
-          else
-            for (int i = 0; i < items.length; i++) ...[
-              if (i > 0) const SizedBox(height: 16),
-              _HighlightItem(item: items[i]),
-            ],
-        ],
-      ),
+          : Column(
+              children: [
+                header,
+                const SizedBox(height: 12),
+                for (int i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 16),
+                  _HighlightItem(item: items[i]),
+                ],
+              ],
+            ),
     );
   }
 }

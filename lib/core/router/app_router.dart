@@ -36,6 +36,7 @@ import '../../features/shop/order_list_page.dart';
 import '../../features/shop/pay_order_page.dart';
 import '../../features/shop/pay_success_page.dart';
 import '../../features/shop/shop_page.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import '../family/family_models.dart';
 import '../pet/pet_models.dart';
@@ -392,11 +393,7 @@ class _NotFoundPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return StatusBarStyle(
       child: Scaffold(
-        appBar: TNavBar(
-          title: const Text('页面不存在'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '页面不存在', inAppBar: true),
         body: Center(
           child: Padding(
             padding: EdgeInsets.all(context.tTheme.spacer3),

@@ -1,6 +1,7 @@
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/daily/daily_report_api.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/empty_view.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
@@ -117,15 +118,17 @@ class _AiDailyListPageState extends State<AiDailyListPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 与消息中心一致：页面底色铺满，不铺白色 AppBar，
+    // 顶部用白色圆形返回按钮 + 居中标题（CircleTopBar）。
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('AI日报'),
-          useDefaultBack: true,
-          useSafeArea: true,
+        body: Column(
+          children: [
+            const CircleTopBar(title: 'AI日报'),
+            Expanded(child: _buildBody()),
+          ],
         ),
-        body: _buildBody(),
       ),
     );
   }

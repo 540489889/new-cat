@@ -4,6 +4,7 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 import '../../core/router/app_router.dart';
 import '../../core/shop/shop_api.dart';
 import '../../core/shop/shop_models.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'address_page.dart';
 import 'pay_sheet.dart';
@@ -402,11 +403,7 @@ class _PayOrderPageState extends State<PayOrderPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: const Color(0xFFF7F4F2),
-        appBar: TNavBar(
-          title: const Text('确认订单'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '确认订单', inAppBar: true),
         body: _loading
             ? const Center(
                 child: CircularProgressIndicator(color: ShopColors.pink))

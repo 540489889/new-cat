@@ -55,8 +55,8 @@ class BleProvisioningService {
 
   // ━━━ 超时配置 ━━━
 
-  /// BLE 扫描时长（15 秒）
-  static const scanTimeout = Duration(seconds: 15);
+  /// BLE 扫描时长（5 秒）
+  static const scanTimeout = Duration(seconds: 5);
 
   /// BLE 连接超时（20 秒）
   static const connectTimeout = Duration(seconds: 20);
@@ -282,15 +282,19 @@ class BleProvisioningService {
   /// 启动 BLE 扫描，返回过滤后的 T33 设备列表
   ///
   /// 名称前缀（`JOLIPAW_`）或广播含 `4a500000` 服务均视为目标设备，
-  /// 按 remoteId 去重，等满整个扫描窗口后停止。
+  /// 按 remoteId 去重。[stopOnFirst] 为 true 时搜到第一台即提前结束扫描，
+  /// 否则等满 [timeout] 扫描窗口。
   static Future<List<ScanResult>> scanDevices({
     Duration timeout = scanTimeout,
+    bool stopOnFirst = true,
   }) async {
     if (await FlutterBluePlus.isSupported == false) {
       throw StateError('此设备不支持蓝牙');
     }
 
     final results = <ScanResult>[];
+    final completer = Completer<void>();
+    Timer? timer;
 
     final sub = FlutterBluePlus.onScanResults.listen((scanResults) {
       for (final r in scanResults) {
@@ -334,12 +338,15 @@ class BleProvisioningService {
               '${name.isEmpty ? '(未广播名称)' : name} '
               'id=${r.device.remoteId.str} 依据=${nameMatched ? '名称前缀' : '4a500000服务'}');
           results.add(r);
+          if (stopOnFirst && !completer.isCompleted) {
+            print('[BLE扫描] 搜到设备，提前结束扫描');
+            completer.complete();
+          }
         }
       }
     });
 
-    final completer = Completer<void>();
-    final timer = Timer(timeout, () {
+    timer = Timer(timeout, () {
       if (!completer.isCompleted) completer.complete();
     });
     try {

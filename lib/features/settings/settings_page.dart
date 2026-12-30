@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -569,6 +570,10 @@ class _DeviceCardState extends State<_DeviceCard> {
   String? _error;
   int _loadedHomeId = 0;
 
+  /// 3.9 轮询返回的精简状态（按 homeDeviceId 索引）：在线三态/电量/循环水位
+  final Map<int, DeviceOnlineStatus> _onlineStatus = {};
+  Timer? _pollTimer;
+
   @override
   void initState() {
     super.initState();
@@ -583,6 +588,7 @@ class _DeviceCardState extends State<_DeviceCard> {
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _family.removeListener(_onFamilyChanged);
     super.dispose();
   }
@@ -603,9 +609,12 @@ class _DeviceCardState extends State<_DeviceCard> {
     final homeId = _family.home?.id ?? 0;
     _loadedHomeId = homeId;
     if (homeId <= 0) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
       if (mounted) {
         setState(() {
           _devices = const [];
+          _onlineStatus.clear();
           _loading = false;
           _error = null;
         });
@@ -628,6 +637,34 @@ class _DeviceCardState extends State<_DeviceCard> {
       } else {
         _error = res.message.isEmpty ? '设备加载失败，请稍后重试' : res.message;
       }
+    });
+    if (res.isSuccess) {
+      // 立即拉一次在线状态并启动 30 秒定时轮询（文档 5.8 建议 30~60s）
+      _pollOnlineStatus();
+      _startPolling();
+    }
+  }
+
+  /// 启动在线状态定时轮询（30 秒一次）
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted || _loadedHomeId <= 0) {
+        _pollTimer?.cancel();
+        return;
+      }
+      _pollOnlineStatus();
+    });
+  }
+
+  /// 3.9 轻量轮询：一次返回当前家庭全部设备在线三态/电量/水位
+  Future<void> _pollOnlineStatus() async {
+    final res = await DeviceService.getOnlineStatus();
+    if (!mounted || !res.isSuccess) return;
+    setState(() {
+      _onlineStatus
+        ..clear()
+        ..addEntries(res.items.map((e) => MapEntry(e.id, e)));
     });
   }
 
@@ -717,20 +754,20 @@ class _DeviceCardState extends State<_DeviceCard> {
                   style:
                       const TextStyle(fontSize: 11, color: SettingsPage._sub)),
               const Spacer(),
-              // 「+ 添加设备」靠右同行（品牌紫）
+              // 「+ 添加设备」靠右同行
               GestureDetector(
                 onTap: _addDevice,
                 behavior: HitTestBehavior.opaque,
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.add, size: 16, color: SettingsPage._brand),
+                    Icon(Icons.add, size: 15, color: SettingsPage._sub),
                     SizedBox(width: 2),
                     Text('添加设备',
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: SettingsPage._brand)),
+                            color: SettingsPage._ink)),
                   ],
                 ),
               ),
@@ -811,6 +848,7 @@ class _DeviceCardState extends State<_DeviceCard> {
           ],
           _DeviceRow(
             device: _devices[i],
+            status: _onlineStatus[_devices[i].id],
             onTap: () => _openDetail(_devices[i]),
           ),
         ],
@@ -819,12 +857,17 @@ class _DeviceCardState extends State<_DeviceCard> {
   }
 }
 
-/// 设备行：设备图 + 名称/类型标签 + 在线状态与 SN
+/// 设备行：设备图 + 名称/类型标签 + 在线状态与 SN/电量/水位
 class _DeviceRow extends StatelessWidget {
   final HomeDevice device;
+  final DeviceOnlineStatus? status;
   final VoidCallback onTap;
 
-  const _DeviceRow({required this.device, required this.onTap});
+  const _DeviceRow({
+    required this.device,
+    this.status,
+    required this.onTap,
+  });
 
   /// 设备类型展示名与本地兜底图（接口 deviceImglogo 缺失/加载失败时用）
   static ({String label, String asset}) _typeInfo(String? type) {
@@ -841,119 +884,158 @@ class _DeviceRow extends StatelessWidget {
     }
   }
 
+  /// 电量图标按百分比分档，低电量用告警图标
+  static IconData _batteryIcon(int pct) {
+    if (pct <= 10) return Icons.battery_alert;
+    if (pct <= 25) return Icons.battery_2_bar;
+    if (pct <= 50) return Icons.battery_4_bar;
+    if (pct <= 75) return Icons.battery_6_bar;
+    return Icons.battery_full;
+  }
+
+  /// 小图标 + 数值的紧凑指标
+  static Widget _metric(IconData icon, String text, {Color? color}) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color ?? SettingsPage._sub),
+          const SizedBox(width: 3),
+          Text(
+            text,
+            style: TextStyle(fontSize: 11, color: color ?? SettingsPage._sub),
+          ),
+        ],
+      );
+
+  /// 次要信息：只展示电量图标 + 数值，SN 或房间作为兜底
+  Widget _subInfoRow() {
+    final battery = status?.battery;
+    if (battery != null) {
+      return _metric(
+        _batteryIcon(battery),
+        '$battery%',
+        color: battery <= 20 ? SettingsPage._warnInk : null,
+      );
+    }
+    final fallbackText = device.sn?.isNotEmpty == true
+        ? 'SN ${device.sn}'
+        : (device.room?.isNotEmpty == true ? device.room! : '未绑定 SN');
+    return Text(
+      fallbackText,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 11, color: SettingsPage._sub),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final info = _typeInfo(device.deviceType);
-    final online = device.isOnline;
+    // 在线三态优先取 3.9 轮询结果，无轮询结果时回退列表接口的 isOnline
+    final onlineState = status?.online ?? (device.isOnline ? 'online' : 'offline');
+    final online = onlineState == 'online';
+    final unknown = onlineState == 'unknown';
+    final stateBg = online
+        ? SettingsPage._goodBg
+        : (unknown ? SettingsPage._cardBg : SettingsPage._warnBg);
+    final stateInk = online
+        ? SettingsPage._goodInk
+        : (unknown ? SettingsPage._sub : SettingsPage._warnInk);
+    final stateLabel =
+        online ? '在线' : (unknown ? '未知' : '离线');
     final logo = device.deviceImglogo;
     final fallback = Image.asset(info.asset, fit: BoxFit.contain);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // 设备图（浅暖白方底）
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: SettingsPage._cardBg,
-              borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // 设备图（浅暖灰底 + 方形圆角）
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F3ED),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              padding: const EdgeInsets.all(8),
+              child: (logo != null && logo.isNotEmpty)
+                  ? Image.network(
+                      logo,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => fallback,
+                    )
+                  : fallback,
             ),
-            padding: const EdgeInsets.all(6),
-            child: (logo != null && logo.isNotEmpty)
-                ? Image.network(
-                    logo,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => fallback,
-                  )
-                : fallback,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(device.displayName,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: SettingsPage._ink)),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: SettingsPage._goodBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(info.label,
-                          style: const TextStyle(
-                              fontSize: 10, color: SettingsPage._goodInk)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    // 在线/离线状态胶囊（带状态圆点）
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: online
-                            ? SettingsPage._goodBg
-                            : SettingsPage._warnBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: online
-                                  ? SettingsPage._goodInk
-                                  : SettingsPage._warnInk,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(device.displayName,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: SettingsPage._ink)),
+                  const SizedBox(height: 7),
+                  Row(
+                    children: [
+                      // 在线/离线/未知三态胶囊（带状态圆点）
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: stateBg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 5,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: stateInk,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(online ? '在线' : '离线',
-                              style: TextStyle(
-                                  fontSize: 10,
-                                  color: online
-                                      ? SettingsPage._goodInk
-                                      : SettingsPage._warnInk)),
-                        ],
+                            const SizedBox(width: 4),
+                            Text(stateLabel,
+                                style:
+                                    TextStyle(fontSize: 10, color: stateInk)),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        (device.sn?.isNotEmpty == true)
-                            ? 'SN ${device.sn}'
-                            : (device.room?.isNotEmpty == true
-                                ? device.room!
-                                : '未绑定 SN'),
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 11, color: SettingsPage._sub),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _subInfoRow(),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          const Icon(Icons.chevron_right, size: 16, color: SettingsPage._sub),
-        ],
+            const SizedBox(width: 8),
+            // 设备类型浅绿胶囊（对齐设计稿右侧标签）
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE1EFE2),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(info.label,
+                  style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF5E8C60))),
+            ),
+            const SizedBox(width: 2),
+            const Icon(Icons.chevron_right,
+                size: 16, color: SettingsPage._sub),
+          ],
+        ),
       ),
     );
   }

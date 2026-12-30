@@ -8,6 +8,7 @@ import '../../core/auth/auth_service.dart';
 import '../../core/chat/chat_api.dart';
 import '../../core/chat/chat_models.dart';
 import '../../core/user/user_state.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
@@ -345,71 +346,83 @@ class _ServicePageState extends State<ServicePage> {
 
   // ------------------------------------------------------------ UI
 
+  /// 右上角「…」菜单：历史记录 / 结束会话
+  Future<void> _showMoreMenu(BuildContext context) async {
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        MediaQuery.sizeOf(context).width - 68,
+        MediaQuery.paddingOf(context).top + 52,
+        16,
+        0,
+      ),
+      items: [
+        const PopupMenuItem<String>(
+          value: 'history',
+          child: Row(
+            children: [
+              Icon(Icons.history, size: 18, color: _pinkText),
+              SizedBox(width: 10),
+              Text('历史记录'),
+            ],
+          ),
+        ),
+        if (!_closed)
+          PopupMenuItem<String>(
+            value: 'close',
+            enabled: !_closing,
+            child: Row(
+              children: [
+                Icon(Icons.headset_mic_outlined, size: 18, color: _pinkText),
+                const SizedBox(width: 10),
+                Text(_closing ? '结束中…' : '结束会话'),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (action == 'history') {
+      _openHistory();
+    } else if (action == 'close') {
+      _closeSession();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final userState = context.watch<UserState>();
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('在线客服'),
-          useDefaultBack: true,
-          useSafeArea: true,
-          actions: [
-            if (!_initializing && _initError == null && _sessionId != null) ...[
-              TNavBarItem(
-                onTap: _openHistory,
-                padding: const EdgeInsets.only(right: 8),
-                customWidget: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: _tagBg,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: const Icon(
-                    Icons.history,
-                    size: 17,
-                    color: _pinkText,
-                  ),
-                ),
-              ),
-              if (!_closed)
-                TNavBarItem(
-                  onTap: _closing ? null : _closeSession,
-                  padding: const EdgeInsets.only(right: 12),
-                  customWidget: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _tagBg,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.headset_mic_outlined,
-                          size: 13,
-                          color: _pinkText,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _closing ? '结束中' : '结束会话',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: _pinkText,
-                          ),
+        appBar: CircleTopBar(
+          title: '在线客服',
+          inAppBar: true,
+          // 右上角统一为一个圆形「…」按钮，历史/结束会话收进菜单，
+          // 避免与居中标题重叠，也与全 App 圆形按钮风格一致
+          trailing: (!_initializing && _initError == null && _sessionId != null)
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _showMoreMenu(context),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(0x14000000),
+                          blurRadius: 10,
+                          offset: Offset(0, 2),
                         ),
                       ],
                     ),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.more_horiz,
+                        size: 20, color: Color(0xFF2C2C2E)),
                   ),
-                ),
-            ],
-          ],
+                )
+              : null,
         ),
         // 点消息区域收起键盘；输入栏放到手势区域之外，
         // 否则外层的 onTap 会抢走 TextField 的点击，导致输入框无法聚焦
@@ -1298,13 +1311,9 @@ class _SessionHistoryViewPageState extends State<_SessionHistoryViewPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: Text(
-            normalizeServiceName(widget.title),
-            overflow: TextOverflow.ellipsis,
-          ),
-          useDefaultBack: true,
-          useSafeArea: true,
+        appBar: CircleTopBar(
+          title: normalizeServiceName(widget.title),
+          inAppBar: true,
         ),
         body: _buildBody(userState),
       ),

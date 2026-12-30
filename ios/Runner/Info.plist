@@ -58,6 +58,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>用于拍摄照片并上传作为头像</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于与智能饮水机进行语音对讲</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于从相册选择照片作为头像</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

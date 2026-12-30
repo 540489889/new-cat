@@ -14,8 +14,30 @@ Future<void> openAddPetFlow(BuildContext context) async {
   await petState.refresh();
 }
 
+/// 无宠物空态的统一图标：单个猫剪影。
+/// cat-ico 是白色剪影，用 srcIn 染成品牌色浅色。
+class NoPetSilhouetteIcon extends StatelessWidget {
+  const NoPetSilhouetteIcon({super.key, this.width = 88});
+
+  static const Color _tint = Color(0xFFBFB1B7);
+
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColorFiltered(
+      colorFilter: const ColorFilter.mode(_tint, BlendMode.srcIn),
+      child: Image.asset(
+        'assets/images/icon/cat-ico.png',
+        width: width,
+        fit: BoxFit.contain,
+      ),
+    );
+  }
+}
+
 /// 新用户还没有宠物时的统一空态引导卡：
-/// 插画 + 标题 + 描述 + 「添加宠物」主按钮（按钮固定打开添加宠物流程）。
+/// 猫剪影图标 + 标题 + 描述 + 「添加宠物」主按钮（按钮固定打开添加宠物流程）。
 class NoPetGuide extends StatelessWidget {
   const NoPetGuide({
     super.key,
@@ -25,6 +47,7 @@ class NoPetGuide extends StatelessWidget {
     this.compact = false,
     this.transparent = false,
     this.showImage = true,
+    this.iconWidget,
   });
 
   static const Color _brand = Color(0xFF7F6370);
@@ -44,9 +67,13 @@ class NoPetGuide extends StatelessWidget {
   /// 是否显示空态插画；首页已有品牌 logo 时可关闭以简化视觉。
   final bool showImage;
 
+  /// 自定义空态插画；为空时展示默认猫剪影图标。
+  final Widget? iconWidget;
+
   @override
   Widget build(BuildContext context) {
-    final iconSize = compact ? 72.0 : 96.0;
+    final icon = iconWidget ??
+        NoPetSilhouetteIcon(width: compact ? 88 : 96);
     return Container(
       width: double.infinity,
       padding: transparent
@@ -69,33 +96,32 @@ class NoPetGuide extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (showImage) ...[
-            Image.asset(
-              'assets/images/empty_data.png',
-              width: iconSize,
-              height: iconSize,
-              fit: BoxFit.contain,
-            ),
+            icon,
             SizedBox(height: compact ? 8 : 12),
           ],
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: _ink,
+          // 标题与描述留空时不渲染（供首页精简引导态复用）
+          if (title.isNotEmpty)
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: _ink,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            description,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 12.5,
-              height: 1.6,
-              color: _sub,
+          if (title.isNotEmpty && description.isNotEmpty)
+            const SizedBox(height: 8),
+          if (description.isNotEmpty)
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.6,
+                color: _sub,
+              ),
             ),
-          ),
           const SizedBox(height: 16),
           SizedBox(
             height: 44,

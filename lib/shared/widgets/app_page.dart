@@ -1,5 +1,6 @@
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
+import 'circle_top_bar.dart';
 import 'status_bar_style.dart';
 
 /// 页面脚手架：统一导航栏、页面背景与滚动行为。
@@ -8,7 +9,6 @@ class AppPage extends StatelessWidget {
     super.key,
     required this.body,
     this.title = '',
-    this.actions,
     this.showBack = false,
     this.padded = true,
     this.showNavBar = true,
@@ -18,7 +18,6 @@ class AppPage extends StatelessWidget {
 
   final String title;
   final Widget body;
-  final List<TNavBarItem>? actions;
 
   /// 是否展示默认返回按钮（二级页面）。
   final bool showBack;
@@ -72,11 +71,10 @@ class AppPage extends StatelessWidget {
       child: Scaffold(
         backgroundColor: token.bgColorPage,
         appBar: showNavBar
-            ? TNavBar(
-                title: Text(title),
-                useDefaultBack: showBack,
-                useSafeArea: true,
-                actions: actions,
+            ? CircleTopBar(
+                title: title,
+                showBack: showBack,
+                inAppBar: true,
               )
             : null,
         body: content,

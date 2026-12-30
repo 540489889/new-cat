@@ -4,6 +4,7 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 import '../../core/router/app_router.dart';
 import '../../core/user/user_state.dart';
 import '../../core/user/vip_api.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 会员权益页（移植自参考项目 f-cat 的 `pages/member/subscribe_infor.dart`）。
@@ -108,11 +109,7 @@ class _SubscribePageState extends State<SubscribePage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('订阅服务权益详情'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '订阅服务权益详情', inAppBar: true),
         body: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           child: Column(

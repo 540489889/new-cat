@@ -49,6 +49,10 @@ class ApiClient {
     return _request('PUT', _buildUri(path), body);
   }
 
+  Future<ApiResponse> patch(String path, {Map<String, dynamic>? body}) async {
+    return _request('PATCH', _buildUri(path), body);
+  }
+
   Future<ApiResponse> delete(String path,
       {Map<String, dynamic>? queryParams}) async {
     return _request('DELETE', _buildUri(path, queryParams), null);

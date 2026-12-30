@@ -4,6 +4,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../config/api_config.dart';
 import '../../core/router/app_router.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 静态 H5 地址 → 应用内页面路由。命中则用内置页打开，否则仍走系统浏览器。
@@ -83,11 +84,7 @@ class _LegalPageState extends State<LegalPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: Text(widget.title),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: CircleTopBar(title: widget.title, inAppBar: true),
         body: Stack(
           children: [
             if (_failed)

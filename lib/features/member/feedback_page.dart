@@ -6,6 +6,7 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/http/api_client.dart';
 import '../../shared/widgets/image_picker_dialog.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 投诉建议（对齐参考项目 f-cat 的 `pages/member/feedback.dart`）：
@@ -158,11 +159,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('投诉建议'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '投诉建议', inAppBar: true),
         body: ListView(
           // 滚动时收起键盘
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

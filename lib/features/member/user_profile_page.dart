@@ -12,6 +12,7 @@ import '../../core/router/app_router.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../core/user/member_api.dart';
 import '../../core/user/user_state.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/date_picker_sheet.dart';
 import '../../shared/widgets/image_picker_dialog.dart';
@@ -218,15 +219,13 @@ class _UserProfilePageState extends State<UserProfilePage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('个人资料'),
-          useDefaultBack: true,
-          // 避开状态栏，否则标题会与刘海/状态栏重叠
-          useSafeArea: true,
-        ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+        body: Column(
           children: [
+            const CircleTopBar(title: '个人资料'),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                children: [
             // 头像：左标题 + 右侧小圆头像 + 箭头（对齐参考项目 f-cat 的左右排版）
             _Card(
               child: GestureDetector(
@@ -385,6 +384,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     ],
                   ),
                 ),
+              ),
+            ),
+                ],
               ),
             ),
           ],

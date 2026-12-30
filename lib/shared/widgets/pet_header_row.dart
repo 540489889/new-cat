@@ -59,25 +59,33 @@ class PetHeaderRow extends StatelessWidget {
         ? selected.nickname
         : fallbackName;
 
-    // 只让名字与铃铛响应点击，避免整行拦截下方内容的手势。
-    // 还没有宠物时不弹空的选择面板，直接去添加宠物。
+    final multiPet = pet.pets.length > 1;
+    // 头像即身份：当前宠物头像直接出现在名字左侧，与宠物页头像语言一致。
+    // 单宠时隐藏切换箭头、点击不做切换（不弹只有一个选项的空面板）；
+    // 多宠才显示箭头、点击弹底部选择面板；无宠物则去添加流程。
     final nameGroup = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        if (hasPet) {
-          showPetPicker(context, pet);
-        } else {
-          openAddPetFlow(context);
-        }
-      },
+      onTap: !hasPet
+          ? () => openAddPetFlow(context)
+          : (multiPet ? () => showPetPicker(context, pet) : null),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (hasPet) ...[
+            CircleAvatar(
+              radius: 13,
+              backgroundColor: const Color(0xFFF3ECEA),
+              backgroundImage: selected.headimg.isNotEmpty
+                  ? NetworkImage(selected.headimg)
+                  : const AssetImage('assets/images/group-1.png') as ImageProvider,
+            ),
+            const SizedBox(width: 8),
+          ],
           ConstrainedBox(
             // 首帧/分屏时宽度可能小于 120，直接相减会得到负约束并触发
             // BoxConstraints 断言，这里兜底到最小 80
             constraints: BoxConstraints(
-              maxWidth: (MediaQuery.sizeOf(context).width - 160).clamp(
+              maxWidth: (MediaQuery.sizeOf(context).width - 200).clamp(
                 80.0,
                 double.infinity,
               ),
@@ -93,17 +101,19 @@ class PetHeaderRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          const SizedBox(width: 4),
-          if (hasPet)
+          if (hasPet && multiPet) ...[
+            const SizedBox(width: 4),
             Image(
               image: const AssetImage('assets/images/icon/swich-1.png'),
               // 固定 8px：两处共用同一尺寸，滚动接管时箭头不会跳
               width: 8,
               height: 8,
               color: arrowColor,
-            )
-          else
+            ),
+          ] else if (!hasPet) ...[
+            const SizedBox(width: 4),
             Icon(Icons.add, size: 16, color: arrowColor),
+          ],
         ],
       ),
     );

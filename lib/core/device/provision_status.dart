@@ -117,90 +117,133 @@ class ProvisionStatus {
     }
   }
 
-  /// 获取失败原因的用户友好描述
-  String get failReasonText {
+  /// 获取结构化的失败说明（简短标题 + 可能原因 + 排查建议），供结果页排版。
+  ProvisionFailure get failure {
     switch (reason) {
       case 'busy':
-        return '设备正在处理上一轮配网，请稍候继续等待结果';
+        return const ProvisionFailure(
+          title: '设备正忙',
+          causes: ['设备正在处理上一轮配网，尚未完成'],
+          tips: ['稍候片刻，等待设备完成当前配网后再重试'],
+        );
       case 'timeout':
-        return 'WiFi 连接超时\n\n'
-            '可能原因:\n'
-            '• 设备仅支持 2.4GHz WiFi,您连接的是 5G 网络\n'
-            '• WiFi 信号太弱,设备无法稳定连接\n'
-            '• 路由器设置了 MAC 地址过滤\n'
-            '• WiFi 网络不可用或被隐藏\n\n'
-            '建议:\n'
-            '• 请使用 2.4GHz 网络(名称通常不带 "5G")\n'
-            '• 将设备靠近路由器后重试\n'
-            '• 检查路由器是否开启了 AP 隔离';
-
+        return const ProvisionFailure(
+          title: 'WiFi 连接超时',
+          causes: [
+            '选择了 5GHz 网络，设备仅支持 2.4GHz',
+            'WiFi 信号较弱，设备无法稳定连接',
+            '路由器开启了 MAC 地址过滤或 AP 隔离',
+          ],
+          tips: [
+            '使用 2.4GHz 网络（名称通常不带「5G」）',
+            '将设备靠近路由器后重试',
+            '检查路由器是否开启 AP 隔离',
+          ],
+        );
       case 'auth_error':
-        return 'WiFi 密码错误\n\n'
-            '可能原因:\n'
-            '• 输入的 WiFi 密码不正确\n'
-            '• WiFi 使用了 WPA3 加密(设备仅支持 WPA2)\n'
-            '• 路由器设置了企业级认证(802.1X)\n\n'
-            '建议:\n'
-            '• 请仔细检查 WiFi 密码(区分大小写)\n'
-            '• 在手机 WiFi 设置中查看加密类型\n'
-            '• 确保使用 WPA2-PSK 加密方式';
-
+        return const ProvisionFailure(
+          title: 'WiFi 密码错误',
+          causes: [
+            '输入的 WiFi 密码不正确',
+            'WiFi 使用 WPA3 加密，设备仅支持 WPA2',
+            '路由器设置了企业级认证（802.1X）',
+          ],
+          tips: [
+            '仔细核对密码，注意区分大小写',
+            '在手机 WiFi 设置中查看加密类型',
+            '确保路由器使用 WPA2-PSK 加密',
+          ],
+        );
       case 'not_found':
-        return '未找到 WiFi 网络\n\n'
-            '可能原因:\n'
-            '• WiFi 名称(SSID)输入错误\n'
-            '• 设备距离路由器太远,搜索不到信号\n'
-            '• WiFi 已关闭或路由器未通电\n\n'
-            '建议:\n'
-            '• 点击扫描图标选择正确的 WiFi\n'
-            '• 确保路由器工作正常\n'
-            '• 将设备靠近路由器后重试';
-
+        return const ProvisionFailure(
+          title: '未找到 WiFi 网络',
+          causes: [
+            'WiFi 名称（SSID）输入有误',
+            '设备距离路由器太远，搜索不到信号',
+            'WiFi 已关闭或路由器未通电',
+          ],
+          tips: [
+            '点击扫描图标选择正确的 WiFi',
+            '确认路由器工作正常',
+            '将设备靠近路由器后重试',
+          ],
+        );
       case 'dhcp_failed':
-        return '无法获取 IP 地址\n\n'
-            '可能原因:\n'
-            '• 路由器 DHCP 服务未开启\n'
-            '• IP 地址池已耗尽\n'
-            '• 路由器设置了静态 IP 分配\n\n'
-            '建议:\n'
-            '• 重启路由器后重试\n'
-            '• 检查路由器 DHCP 设置\n'
-            '• 尝试连接其他 WiFi 网络';
-
+        return const ProvisionFailure(
+          title: '无法获取 IP 地址',
+          causes: [
+            '路由器 DHCP 服务未开启',
+            'IP 地址池已耗尽',
+            '路由器设置了静态 IP 分配',
+          ],
+          tips: ['重启路由器后重试', '检查路由器 DHCP 设置', '尝试连接其他 WiFi'],
+        );
       case 'dns_error':
-        return 'DNS 解析失败\n\n'
-            '可能原因:\n'
-            '• 路由器 DNS 设置错误\n'
-            '• 网络供应商 DNS 服务异常\n\n'
-            '建议:\n'
-            '• 重启路由器\n'
-            '• 在路由器中设置 DNS 为 8.8.8.8';
-
+        return const ProvisionFailure(
+          title: 'DNS 解析失败',
+          causes: ['路由器 DNS 设置错误', '网络服务商 DNS 异常'],
+          tips: ['重启路由器', '在路由器中设置 DNS 为 8.8.8.8'],
+        );
       case 'internet_unreachable':
-        return '无法访问互联网\n\n'
-            '可能原因:\n'
-            '• WiFi 网络没有公网访问权限\n'
-            '• 路由器未连接外网\n'
-            '• 网络被防火墙拦截\n\n'
-            '建议:\n'
-            '• 检查路由器是否正常上网\n'
-            '• 使用手机连接同一 WiFi 测试\n'
-            '• 检查是否需要认证登录(如校园网)';
-
+        return const ProvisionFailure(
+          title: '无法访问互联网',
+          causes: [
+            'WiFi 网络没有公网访问权限',
+            '路由器未连接外网',
+            '网络被防火墙拦截',
+          ],
+          tips: [
+            '检查路由器是否正常上网',
+            '用手机连接同一 WiFi 测试',
+            '确认是否需要认证登录（如校园网）',
+          ],
+        );
       default:
-        return '配网失败\n\n'
-            '可能原因:\n'
-            '• WiFi 名称或密码错误\n'
-            '• 设备仅支持 2.4GHz 网络\n'
-            '• 路由器设置了访问限制\n\n'
-            '建议:\n'
-            '• 检查 WiFi 信息是否正确\n'
-            '• 使用 2.4GHz 网络重试\n'
-            '• 重启设备后重新配网';
+        if (type == ProvisionStatusType.unconfirmed) {
+          return ProvisionFailure(
+            title: '配网结果未确认',
+            causes: [reason ?? '设备在限定时间内未返回配网完成确认'],
+            tips: [
+              '检查设备指示灯是否停止闪烁',
+              '确认设备已联网后，可重新配网',
+            ],
+          );
+        }
+        return const ProvisionFailure(
+          title: '配网失败',
+          causes: [
+            'WiFi 名称或密码错误',
+            '设备仅支持 2.4GHz 网络',
+            '路由器设置了访问限制',
+          ],
+          tips: [
+            '检查 WiFi 信息是否正确',
+            '使用 2.4GHz 网络重试',
+            '重启设备后重新配网',
+          ],
+        );
     }
   }
 
   @override
   String toString() =>
       'ProvisionStatus(type: $type, sn: $sn, wifi: $wifiConnected, ip: $ip, reason: $reason)';
+}
+
+/// 结构化的配网失败说明，供结果页分块排版。
+class ProvisionFailure {
+  const ProvisionFailure({
+    required this.title,
+    this.causes = const [],
+    this.tips = const [],
+  });
+
+  /// 简短失败标题（如「WiFi 密码错误」）
+  final String title;
+
+  /// 可能原因列表
+  final List<String> causes;
+
+  /// 排查建议列表
+  final List<String> tips;
 }

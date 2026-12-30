@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/widgets/circle_top_bar.dart';
+import '../../shared/widgets/status_bar_style.dart';
 import 'device_theme.dart';
 import 'scan_page.dart';
 
@@ -19,23 +21,9 @@ class _MatchPageState extends State<MatchPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: DeviceColors.bg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.keyboard_arrow_left,
-              color: DeviceColors.ink, size: 30),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        centerTitle: true,
-        title: const Text('手动连接',
-            style: TextStyle(
-                color: DeviceColors.ink,
-                fontSize: 17,
-                fontWeight: FontWeight.w600)),
-      ),
+    return StatusBarStyle(
+      child: Scaffold(
+      appBar: const CircleTopBar(title: '手动连接', inAppBar: true),
       backgroundColor: DeviceColors.bg,
       // 小屏/矮屏可滚动，避免底部按钮区域 bottom overflowed
       body: LayoutBuilder(
@@ -171,6 +159,7 @@ class _MatchPageState extends State<MatchPage> {
             ),
           );
         },
+      ),
       ),
     );
   }

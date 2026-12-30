@@ -36,14 +36,11 @@ class _HomePageState extends State<HomePage>
   /// 待封面/视频取色后更新为视频真实底色。
   /// 页面固定背景色（不再跟随视频取色动态变化）。
   static const Color _bgColor = Color(0xFFEFE9E6);
-  /// 头图是否已锁定为全屏：下拉越过阈值后置位，点画面或上滑退出。
-  bool _heroLocked = false;
+  /// 头图是否锁定为全屏：默认即为全屏，点画面或上滑退出，退出后点视频可再次进入。
+  bool _heroLocked = true;
 
-  /// 内容是否已经盖到页面顶部：为 true 时顶部宠物切换条淡出。
-  bool _contentScrolled = false;
-
-  /// 内容盖住页面顶部所需的滚动距离（= 初始透明留白高度），build 时更新。
-  double _coverOffset = 0;
+  /// 内容面板顶边相对视频底边的上移量（圆角压在视频下沿形成衔接）。
+  static const double _kPanelOverlap = 44;
 
   /// 今日 AI 日报摘要（`/app/dailyReport/today` 的 summary）
   String? _dailySummary;
@@ -85,37 +82,28 @@ class _HomePageState extends State<HomePage>
   List<AgentActivity> _agentActivities = const [];
   bool _agentLoading = true;
 
-  /// 实时滚动像素：驱动顶部宠物条随滚动连续淡出（不必依赖 setState 阈值）。
-  final ValueNotifier<double> _scrollPixels = ValueNotifier<double>(0);
-
   /// 全屏锁定时累计的拖动位移：上滑超过阈值即退出（不依赖滑动速度）。
   double _heroLockDragDy = 0;
 
-  /// 内容区下拉累计量：超过 [_kHeroLockPull] 即进入全屏。
-  double _pullAccum = 0;
+  /// 内容列表滚动控制器：驱动底部 AI 问答浮条的滚动显隐
+  final ScrollController _contentScroll = ScrollController();
 
-  /// 顶部下拉的实时展开进度（0..1）：跟手把画面一起拉长，
-  /// 否则内容被拉下去时，画面底边与内容顶边之间会露出一截背景色。
-  final ValueNotifier<double> _pullT = ValueNotifier<double>(0.0);
+  /// 底部 AI 问答浮条是否已隐藏（向下滚动隐藏、向上滚动/回顶显示）
+  bool _aiBarHidden = false;
 
-  /// 画面从正常高度展开到整屏的行程（屏高 − 头图高），
-  /// 用来把下拉的像素量换算成 [_pullT] 的进度。
-  double _heroExpandRange = 1;
+  /// 上一次内容滚动偏移，用于判断滚动方向
+  double _lastContentScrollPx = 0;
+
+  /// 同向滚动累计量：慢速拖动时每帧位移很小，需累计到阈值再切换显隐
+  double _scrollAccum = 0;
 
   /// 头图展开的过渡动画（0 = 正常头图高度，1 = 铺满整屏）。
-  /// 锁定后 forward、退出时回退，画面高度与内容下推都由它驱动。
+  /// 默认全屏，故初值为 1；退出时回退到 0，再点视频可 forward 回全屏。
   late final AnimationController _lockCtrl = AnimationController(
     vsync: this,
+    value: 1.0,
     duration: _kHeroLockDuration,
   );
-
-  /// 画面展开的两个来源：下拉跟手（[_pullT]）与锁定动画（[_lockCtrl]）。
-  late final Listenable _heroAnim = Listenable.merge([_lockCtrl, _pullT]);
-
-  /// 顶部下拉多少像素后进入全屏。
-  /// 回弹物理会吃掉一部分手指位移（拉出量明显小于手指行程），
-  /// 所以阈值给得比一屏的小幅下拉更宽松，正常「使劲拉一下」即可够到。
-  static const double _kHeroLockPull = 80;
 
   /// 锁定 / 解锁的过渡时长。
   static const Duration _kHeroLockDuration = Duration(milliseconds: 240);
@@ -124,6 +112,7 @@ class _HomePageState extends State<HomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _contentScroll.addListener(_onContentScroll);
     // 登录后加载宠物列表与顶部展示视频
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -142,10 +131,6 @@ class _HomePageState extends State<HomePage>
   void _onPetStateChanged() {
     if (!mounted) return;
     final hasPet = _petState?.isNotEmpty ?? false;
-    if (hasPet != _lastHadPet) {
-      // 引导页与正常页切换时复位滚动进度，避免沿用旧滚动值导致的淡出残留
-      _scrollPixels.value = 0;
-    }
     if (hasPet && !_lastHadPet) {
       _dailyRetryCount = 0;
       _loadDailyReport();
@@ -295,70 +280,49 @@ class _HomePageState extends State<HomePage>
     return '${dt.month}月${dt.day}日 $hh:$mm';
   }
 
+  /// 内容向下滚动隐藏底部 AI 问答浮条、向上滚动或回到顶部重新显示，
+  /// 避免浮条与底部 TabBar 一起长期遮挡内容。
+  void _onContentScroll() {
+    if (!_contentScroll.hasClients) return;
+    final px = _contentScroll.position.pixels;
+    final delta = px - _lastContentScrollPx;
+    _lastContentScrollPx = px;
+    if (delta == 0) return;
+    // 回到顶部一定重新显示
+    if (px <= 8) {
+      _scrollAccum = 0;
+      if (_aiBarHidden) setState(() => _aiBarHidden = false);
+      return;
+    }
+    // 同向滚动累计、反向清零：慢速拖动时每帧位移可能只有 1px，
+    // 累计到阈值再切换，避免手指微抖导致显隐来回跳
+    if ((delta > 0) == (_scrollAccum > 0)) {
+      _scrollAccum += delta;
+    } else {
+      _scrollAccum = delta;
+    }
+    if (_scrollAccum > 16 && !_aiBarHidden) {
+      _scrollAccum = 0;
+      setState(() => _aiBarHidden = true);
+    } else if (_scrollAccum < -12 && _aiBarHidden) {
+      _scrollAccum = 0;
+      setState(() => _aiBarHidden = false);
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _familyState?.removeListener(_onFamilyStateChanged);
     _petState?.removeListener(_onPetStateChanged);
     _dailyRetryTimer?.cancel();
+    _contentScroll.removeListener(_onContentScroll);
+    _contentScroll.dispose();
     _lockCtrl.dispose();
-    _pullT.dispose();
-    _scrollPixels.dispose();
     super.dispose();
   }
 
-  /// 内容区下拉：在顶部继续往下拉够远，就进全屏。
-  ///
-  /// Bouncing 物理（iOS 风格回弹）不会发 OverscrollNotification，
-  /// 顶部下拉表现为 pixels 变成负值，所以这里两种都接：
-  /// 拖动中 pixels < minScrollExtent 时按拉出距离判定，
-  /// Clamping 物理则回退到 overscroll 累加。
-  bool _onContentScroll(ScrollNotification notification) {
-    if (_heroLocked) return false;
-    if (notification is ScrollStartNotification) {
-      _pullAccum = 0;
-      _pullT.value = 0;
-      return false;
-    }
-    final metrics = notification.metrics;
-    // 顶部宠物条的淡出进度：内容越接近页面顶部越透明
-    _scrollPixels.value = metrics.pixels;
-    // 内容盖到页面顶部（留白滚完、标题条吸顶）后，宠物条完全让位
-    final scrolled = metrics.pixels >= math.max(1.0, _coverOffset) - 1.0;
-    if (scrolled != _contentScrolled) {
-      setState(() => _contentScrolled = scrolled);
-    }
-
-    // 已经不在顶部，下拉累计清零，避免中途误触
-    if (metrics.extentBefore > 0) {
-      _pullAccum = 0;
-      _pullT.value = 0;
-      return false;
-    }
-    if (notification is ScrollUpdateNotification) {
-      // 拉出量：回弹物理下 pixels 会变负；
-      // 松手回弹同样走这里，画面跟着内容一起收回去
-      final pull = math.max(0.0, metrics.minScrollExtent - metrics.pixels);
-      _pullT.value = math.min(1.0, pull / _heroExpandRange);
-      // dragDetails 非空 = 手指正在拖，只有拖动才计入锁定
-      if (notification.dragDetails != null && pull >= _kHeroLockPull) {
-        _enterHeroFullscreen();
-      }
-      return false;
-    }
-    if (notification is OverscrollNotification && notification.overscroll < 0) {
-      _pullAccum += -notification.overscroll;
-      _pullT.value = math.min(1.0, _pullAccum / _heroExpandRange);
-      if (_pullAccum >= _kHeroLockPull) {
-        _pullAccum = 0;
-        _enterHeroFullscreen();
-      }
-    }
-    return false;
-  }
-
-  /// 进入头图全屏：画面区向下猛拉、或内容区下拉够远时触发，
-  /// 锁定后松手也不回弹，直到点画面或上滑才退出。
+  /// 点击视频进入全屏：画面展开铺满整屏，直到点画面或上滑才退出。
   void _enterHeroFullscreen() {
     if (_heroLocked) return;
     setState(() => _heroLocked = true);
@@ -369,8 +333,6 @@ class _HomePageState extends State<HomePage>
   void _exitHeroFullscreen() {
     if (!_heroLocked) return;
     setState(() => _heroLocked = false);
-    // 锁定期间不接滚动通知，这里把跟手进度清零，收回时只由 _lockCtrl 驱动
-    _pullT.value = 0;
     _lockCtrl.animateBack(
       0,
       duration: _kHeroLockDuration,
@@ -401,18 +363,13 @@ class _HomePageState extends State<HomePage>
     // 日报对应昨日数据（标题条与摘要卡共用同一日期）
     final now = DateTime.now().subtract(const Duration(days: 1));
     final dailyDateText = '${now.month}月${now.day}日 ${now.hour}:00';
-    // 头图（视频/封面）高度：含状态栏，约占屏高 42%
-    final heroH = topInset + screenH * 0.42;
-    // 折线：标题条初始位置。比画面一半再下移 80，
-    // 默认状态少挡一点视频（这个值就是下移量，按需微调）
-    final foldTop = heroH / 2 + 80;
-    // 透明留白滚完后内容即盖住页面顶部（宠物切换条随之淡出）
-    _coverOffset = math.max(1.0, foldTop - topInset);
-    // 下拉像素 → 画面展开进度的换算行程（展开量 1:1 跟随下拉距离）
-    _heroExpandRange = math.max(1.0, screenH - heroH);
+    // 头图（视频/封面）高度：含状态栏，约占屏高 36%
+    final heroH = topInset + screenH * 0.36;
+    // 内容面板顶边：压在视频下沿 _kPanelOverlap 处，圆角与视频衔接
+    final panelTop = heroH - _kPanelOverlap;
 
     return GestureDetector(
-      // 头图在内容之上（IgnorePointer），左右滑动切换宠物统一在这里处理
+      // 左右滑动切换宠物统一在这里处理
       onHorizontalDragEnd: (details) {
         final v = details.primaryVelocity;
         if (v == null || v.abs() < 100) return;
@@ -425,159 +382,125 @@ class _HomePageState extends State<HomePage>
         if (idx != pet.selectedIndex) pet.selectPet(idx);
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        // 内容吸顶后状态栏区域被深色渐变条覆盖，图标转白；
-        // 其余时候跟随浅色主题用深色图标。
-        // 必须显式给透明底色：SystemUiOverlayStyle.dark/light 的
-        // statusBarColor 为 null，覆盖掉外层 StatusBarStyle 后会退回
-        // Activity 主题颜色，表现为状态栏一层灰黑蒙层。
-        value: (_contentScrolled
-                ? SystemUiOverlayStyle.light
-                : SystemUiOverlayStyle.dark)
-            .copyWith(statusBarColor: Colors.transparent),
+        // 状态栏始终压在视频上，用深色图标；显式给透明底色避免灰黑蒙层
+        value: SystemUiOverlayStyle.dark.copyWith(
+          statusBarColor: Colors.transparent,
+        ),
         child: Scaffold(
           // 固定背景色（不再根据视频颜色动态变化）
           backgroundColor: _bgColor,
           body: Stack(
           children: [
-            // 头图（最底层，钉在顶部不动）：内容滚上来会从下方压过它；
-            // 下拉时画面从顶部撑满整屏，越过阈值后锁定全屏（松手不回弹）
+            // 头图（最底层，钉在顶部不动）：占屏高约 42%，点击时展开铺满整屏
             Positioned(
               top: 0,
               left: 0,
               right: 0,
               height: heroH,
-              child: IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: _heroAnim,
-                  child: _HeroVideo(
-                    // 头图比可视区更大，给下拉放大留出余量
-                    height: heroH * _kHeroOverscan,
-                    bgColor: _bgColor,
-                  ),
-                  builder: (context, child) => _HeroParallax(
-                    // 跟手下拉 + 锁定动画叠加：画面底边始终跟着内容顶边走，
-                    // 下拉过程中不会露出背景色，锁定后正好铺满整屏
-                    progress: math.min(1.0, _pullT.value + _lockCtrl.value),
-                    height: heroH,
-                    fullHeight: screenH,
-                    child: child!,
+              child: GestureDetector(
+                // 点击视频进入全屏；子树是 IgnorePointer，需用 opaque
+                // 让 GestureDetector 自己参与命中测试，否则点击收不到
+                behavior: HitTestBehavior.opaque,
+                onTap: _enterHeroFullscreen,
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _lockCtrl,
+                    child: _HeroVideo(
+                      // 头图比可视区更大，给展开留出余量
+                      height: heroH * _kHeroOverscan,
+                      bgColor: _bgColor,
+                    ),
+                    builder: (context, child) => _HeroParallax(
+                      // 点击锁定后由 _lockCtrl 驱动画面撑满整屏
+                      progress: _lockCtrl.value,
+                      height: heroH,
+                      fullHeight: screenH,
+                      child: child!,
+                    ),
                   ),
                 ),
               ),
             ),
-            // 内容层（上层）：盒子上沿贴屏幕顶，可一路盖满头图。
-            // 盒子内首个 sliver 是透明留白（露出视频），把标题条垫到画面底边；
-            // 继续上滑留白耗尽后，标题条被 pinned 钉在页面顶部（状态栏下方），
-            // 下方内容随之铺满整屏。
+            // 内容面板（上层）：顶部圆角压在视频下沿，面板内独立滚动；
+            // 视频全屏时整块面板被推下屏幕。
             Positioned(
-              top: 0,
+              top: panelTop,
               left: 0,
               right: 0,
               bottom: 0,
-              // 盒子边界即硬裁剪线：超出部分（含回弹）一律不绘制
-              child: ClipRect(
-                child: AnimatedBuilder(
-                  animation: _lockCtrl,
-                  // 全屏锁定时整块内容被推下屏幕，画面才能铺满
-                  builder: (context, child) => Transform.translate(
-                    // 内容层现在铺满整屏，锁定时要下推整屏高度才能完全出画
-                    offset: Offset(0, screenH * _lockCtrl.value),
-                    child: child,
+              child: AnimatedBuilder(
+                animation: _lockCtrl,
+                builder: (context, child) => Transform.translate(
+                  // 面板顶边始终跟着视频底边走：正常时压 16px，全屏时出画
+                  offset: Offset(0, (screenH - panelTop) * _lockCtrl.value),
+                  child: child,
+                ),
+                child: ClipRRect(
+                  // 顶部圆角压在视频下沿，形成「上视频、下面板」的卡片衔接
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(12),
                   ),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onContentScroll,
-                    child: CustomScrollView(
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
+                  child: Column(
+                    children: [
+                      // AI日报标题条：固定在面板顶部，不随内容滚动
+                      _AiDailyHeader(
+                        // 优先用接口返回的 createdAt，未取到前回退本地日期
+                        dateText: _dailyReportTime ?? dailyDateText,
                       ),
-                      slivers: [
-                        // 透明留白：让标题条初始仍停在折线上。
-                        // 标题条自带 topInset 的状态栏垫高，这里扣掉同样高度。
-                        SliverToBoxAdapter(
-                          child: SizedBox(
-                            height: math.max(0, foldTop - topInset),
+                      // 标题条以下的内容独立滚动
+                      Expanded(
+                        child: CustomScrollView(
+                          controller: _contentScroll,
+                          physics: const BouncingScrollPhysics(
+                            parent: AlwaysScrollableScrollPhysics(),
                           ),
-                        ),
-                        // 标题条：留白耗尽后钉在页面顶部（状态栏下方）
-                        SliverPersistentHeader(
-                          pinned: true,
-                          delegate: _FoldHeaderDelegate(
-                            // 优先用接口返回的 createdAt，未取到前回退本地日期
-                            dateText: _dailyReportTime ?? dailyDateText,
-                            topInset: topInset,
-                          ),
-                        ),
-                        // 标题条以下的全部内容：底色盖住背后的画面
-                        SliverToBoxAdapter(
-                          child: Container(
-                            color: _bgColor,
-                            // 底部 bottomInset + 76 避开胶囊 TabBar 与 AI 浮条
-                            padding: EdgeInsets.only(bottom: bottomInset + 76),
-                            child: Column(
-                              children: [
-                                // 与上方吸顶标题条留出间距，避免卡片顶边贴死
-                                const SizedBox(height: 12),
-                                // AI 日报摘要卡：文案来自 /app/dailyReport/today
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  child: _AiDailySummary(
-                                    summary: _dailySummary,
-                                    tags: _dailyTags,
-                                    placeholder: _dailyPlaceholder(),
-                                    onRetry: _onDailyRetryTap,
-                                  ),
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: Container(
+                                color: _bgColor,
+                                // 底部 bottomInset + 76 避开胶囊 TabBar 与 AI 浮条
+                                padding:
+                                    EdgeInsets.only(bottom: bottomInset + 76),
+                                child: Column(
+                                  children: [
+                                    // 与上方标题条留出间距，避免卡片顶边贴死
+                                    const SizedBox(height: 12),
+                                    // AI 日报摘要卡：文案来自 /app/dailyReport/today
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      child: _AiDailySummary(
+                                        summary: _dailySummary,
+                                        tags: _dailyTags,
+                                        placeholder: _dailyPlaceholder(),
+                                        onRetry: _onDailyRetryTap,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    // 日报下方的内容左右留白，避免贴屏幕边缘；
+                                    // Agent 动态 / 时间线动态改为同卡内 tab 切换
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      child: _ActivityCard(
+                                        activities: _agentActivities,
+                                        loading: _agentLoading,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 12),
-                                // 日报下方的内容左右留白，避免贴屏幕边缘；
-                                // Agent 动态 / 时间线动态改为同卡内 tab 切换
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  child: _ActivityCard(
-                                    activities: _agentActivities,
-                                    loading: _agentLoading,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            // 页面顶部渐变遮罩：透明度跟随滚动进度连续变化。
-            // 滚到顶部时它与 AI日报标题条连成一体，状态栏自然有了背景色，
-            // 不会出现「吸顶瞬间突然冒出一块颜色」的闪烁感。
-            if (topInset > 0)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: topInset,
-                child: IgnorePointer(
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _scrollPixels,
-                    builder: (_, pixels, child) {
-                      final t = (pixels / math.max(1.0, _coverOffset)).clamp(
-                        0.0,
-                        1.0,
-                      );
-                      return Opacity(opacity: t, child: child);
-                    },
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: _kDailyHeaderGradient,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             // 全屏锁定时的交互层：点画面任意处、或上滑都能退出全屏；
             // 内容可滚动处仍由滚动视图接管拖动，不会互相干扰。
             // 同时吃掉点击，避免误触被画面盖住的卡片（那些卡片此时不可见）
@@ -600,28 +523,13 @@ class _HomePageState extends State<HomePage>
             //       child: _HeroChatBubble(topInset: topInset),
             //     ),
             //   ),
-            // 画面区下拉进入全屏：内容层现在从屏幕顶铺开，
-            // 顶部区域的手势统一交给列表，下拉够远由 _onContentScroll 判定进全屏。
-            // 顶部宠物切换条（宠物名 + 消息铃铛）：
-            // 随内容上滚连续淡出，内容盖到页面顶部时完全隐藏并让出手势
+            // 顶部宠物切换条（宠物名 + 消息铃铛）：常驻在视频上方，
+            // 内容面板不再盖过视频，因此无需随滚动淡出
             Positioned(
               top: 0,
               left: 0,
               right: 0,
-              child: ValueListenableBuilder<double>(
-                valueListenable: _scrollPixels,
-                builder: (_, pixels, child) {
-                  // 提前 56（宠物条本身高度）就淡完：
-                  // 否则 AI日报标题条上移到宠物条底部时，两者会叠在一起
-                  final fadeEnd = math.max(1.0, _coverOffset - 56);
-                  final t = (pixels / fadeEnd).clamp(0.0, 1.0);
-                  return IgnorePointer(
-                    ignoring: t > 0.5,
-                    child: Opacity(opacity: 1 - t, child: child),
-                  );
-                },
-                child: _PetSwitchBar(topInset: topInset),
-              ),
+              child: _PetSwitchBar(topInset: topInset),
             ),
             // 毛玻璃吸顶条：内容最多压过画面一半，顶部始终有画面与切换条，
             // 这条暂时不需要（实现保留在 _GlassTopBar，需要时放开注释）
@@ -633,17 +541,30 @@ class _HomePageState extends State<HomePage>
               child: _GlassTopBar(topInset: topInset),
             ),
             */
-            // 底部 AI 问答浮条：与健康页/宠物页一致，紧贴胶囊 TabBar 上方
+            // 底部 AI 问答浮条：与健康页/宠物页一致，紧贴胶囊 TabBar 上方；
+            // 内容向下滚动时下滑淡出避让内容，向上滚动或回到顶部时重新滑入
             Positioned(
               left: 16,
               right: 16,
               bottom: bottomInset + 8,
-              // 点击浮条进入 AI 对话（语音暂未接入，整条作为入口）
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () =>
-                    Navigator.of(context).pushNamed(AppRoutes.aiChat),
-                child: const _AiBar(),
+              child: IgnorePointer(
+                ignoring: _aiBarHidden,
+                child: AnimatedSlide(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  offset: _aiBarHidden ? const Offset(0, 1.4) : Offset.zero,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 180),
+                    opacity: _aiBarHidden ? 0 : 1,
+                    // 点击浮条进入 AI 对话（语音暂未接入，整条作为入口）
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          Navigator.of(context).pushNamed(AppRoutes.aiChat),
+                      child: const _AiBar(),
+                    ),
+                  ),
+                ),
               ),
             ),
             // 视频全屏时，内容列表被推到屏幕外：把 AI 日报与最新一条 Agent 动态
@@ -774,14 +695,13 @@ class _HomePageState extends State<HomePage>
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
-                          // 与宠物页无宠物空态保持统一：插画 + 标题 + 描述 + 添加宠物按钮
+                          // 首页无宠物引导态：只保留猫剪影图标 + 添加宠物按钮，不显示标题与描述文案
                           children: const [
                             NoPetGuide(
                               compact: true,
                               transparent: true,
-                              title: '还没有宠物档案',
-                              description:
-                                  '添加宠物后，可以记录成长点滴、查看 AI 画像与专属回忆。',
+                              title: '',
+                              description: '',
                             ),
                             SizedBox(height: 16),
                             _NoPetFeatureRow(),
@@ -819,12 +739,11 @@ const double _kHeroOverscan = 1.25;
 /// 让画面边缘始终落在屏幕外，避免四边出现缝隙或杂边。
 const double _kBleed = 8;
 
-/// 头图层：画面钉在顶部不动（内容滚上来时从下方压过它）；
-/// 下拉时画面底边一路延伸到屏幕底部，力度够大（越过 [expandDistance]）
-/// 时由外层锁定全屏，松手也不回弹。
+/// 头图层：画面钉在顶部不动，点击视频进入全屏时随 [progress] 从 0→1
+/// 把画面底边一路延伸到屏幕底部。
 ///
 /// 宽度说明：画面盒子恒定铺满屏宽，只按需要变高、底边对齐到目标高度，
-/// 所以下拉过程中横向始终是满的，不会出现左右留白。
+/// 所以展开过程中横向始终是满的，不会出现左右留白。
 class _HeroParallax extends StatelessWidget {
   const _HeroParallax({
     required this.progress,
@@ -833,13 +752,13 @@ class _HeroParallax extends StatelessWidget {
     required this.child,
   });
 
-  /// 展开进度（0..1），由外层结合锁定状态给出，与内容下推共用同一份。
+  /// 展开进度（0..1），由 _lockCtrl 驱动，与内容下推共用同一份。
   final double progress;
 
   /// 头图在页面里占的可视高度。
   final double height;
 
-  /// 整屏高度：下拉展开时画面最多铺到这里。
+  /// 整屏高度：展开全屏时画面最多铺到这里。
   final double fullHeight;
 
   /// 实际内容层（高度应为 `height * _kHeroOverscan`）。
@@ -862,7 +781,7 @@ class _HeroParallax extends StatelessWidget {
     // 出血只加在顶部与左右（底部要与内容面板严丝合缝地相接），
     // 让画面边缘落在屏幕外，避免贴边处露出背景色缝隙。
     final boxH = math.max(contentH, visibleH) + _kBleed * 2;
-    // 画面钉在顶部：正常滚动完全不位移，只有下拉展开时把底边推向屏幕底部
+    // 画面钉在顶部：正常状态完全不位移，只有展开全屏时把底边推向屏幕底部
     final dy = expanded ? visibleH - height : 0.0;
 
     return ClipRect(
@@ -890,7 +809,7 @@ class _HeroParallax extends StatelessWidget {
   }
 }
 
-/// 头图裁剪器：下拉时放开边界（画面撑满整屏），
+/// 头图裁剪器：展开全屏时放开边界（画面撑满整屏），
 /// 其余时候裁到盒子内，避免画面溢出盖住下方内容。
 class _HeroClip extends CustomClipper<Rect> {
   const _HeroClip({required this.stretch});
@@ -1739,89 +1658,42 @@ class _AiBar extends StatelessWidget {
   }
 }
 
-/// AI 日报标题条：作为 pinned 头钉在内容盒子顶部。
-/// 内容盒子的顶边本身就在折线（画面一半）上，所以标题条最多只能顶到这里，
-/// 不需要再用 shrinkOffset 自己算折叠量，也就不存在被内容压过去的情况。
-class _FoldHeaderDelegate extends SliverPersistentHeaderDelegate {
-  _FoldHeaderDelegate({
-    required this.dateText,
-    required this.topInset,
-  });
-
-  final String dateText;
-
-  /// 吸顶到页面顶部时给状态栏让出的高度（由页面顶部遮罩层负责上色）
-  final double topInset;
-
-  @override
-  double get maxExtent => _AiDailyHeader.height + topInset;
-
-  @override
-  double get minExtent => _AiDailyHeader.height + topInset;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => _AiDailyHeader(dateText: dateText, topPadding: topInset);
-
-  @override
-  bool shouldRebuild(covariant _FoldHeaderDelegate oldDelegate) =>
-      oldDelegate.dateText != dateText || oldDelegate.topInset != topInset;
-}
-
-/// AI日报标题条的渐变：标题条与顶部状态栏遮罩共用，保证竖向衔接无断层。
+/// AI日报标题条的渐变。
 const LinearGradient _kDailyHeaderGradient = LinearGradient(
   begin: Alignment.centerLeft,
   end: Alignment.centerRight,
   colors: [Color(0xFF7F6370), Color(0xFF9E6F84)],
 );
 
-/// AI日报渐变标题条（钉在折叠头底部，随内容上移到画面一半处）。
+/// AI日报渐变标题条（内容面板内首行，顶部圆角由外层 ClipRRect 统一裁切）。
 class _AiDailyHeader extends StatelessWidget {
-  const _AiDailyHeader({required this.dateText, this.topPadding = 0});
+  const _AiDailyHeader({required this.dateText});
 
   /// 标题条文字区固定高度（padding 12*2 + 文字约 18）
   static const double height = 42;
 
   final String dateText;
 
-  /// 吸顶时上方垫出的状态栏高度（透明占位，由页面顶部遮罩上色）
-  final double topPadding;
-
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: height + topPadding,
-      child: Column(
+    return Container(
+      height: height,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: const BoxDecoration(gradient: _kDailyHeaderGradient),
+      child: Row(
         children: [
-          // 状态栏高度先留白：默认状态露出视频，
-          // 滚动到顶部后由页面顶部的渐变遮罩自然盖住
-          if (topPadding > 0) SizedBox(height: topPadding),
-          Expanded(
-            // 无圆角：标题背景保持直角
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: const BoxDecoration(gradient: _kDailyHeaderGradient),
-              child: Row(
-                children: [
-                  const Text(
-                    'AI日报',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    dateText,
-                    style: const TextStyle(fontSize: 12, color: Colors.white),
-                  ),
-                ],
-              ),
+          const Text(
+            'AI日报',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
             ),
+          ),
+          const Spacer(),
+          Text(
+            dateText,
+            style: const TextStyle(fontSize: 12, color: Colors.white),
           ),
         ],
       ),
@@ -1876,7 +1748,7 @@ class _AiDailySummary extends StatelessWidget {
       ),
       child: Padding(
         // 顶部留白：标题条已改为直角背景，内容需与标题拉开距离
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

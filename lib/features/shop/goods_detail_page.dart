@@ -5,6 +5,7 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 import '../../core/router/app_router.dart';
 import '../../core/shop/shop_api.dart';
 import '../../core/shop/shop_models.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'shop_theme.dart';
 
@@ -63,11 +64,7 @@ class _GoodsDetailPageState extends State<GoodsDetailPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: const Color(0xFFF7F4F2),
-        appBar: TNavBar(
-          title: const Text('商品详情'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '商品详情', inAppBar: true),
         body: _loading
             ? const Center(
                 child: CircularProgressIndicator(color: ShopColors.pink))

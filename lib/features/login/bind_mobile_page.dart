@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/auth/auth_service.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 微信授权后需绑定手机号时展示（对齐 f-cat 的 bindMoobile.dart）。
@@ -95,11 +96,7 @@ class _BindMobilePageState extends State<BindMobilePage> {
       child: Scaffold(
         backgroundColor: _bg,
         resizeToAvoidBottomInset: false,
-        appBar: TNavBar(
-          title: const Text('绑定手机号'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '绑定手机号', inAppBar: true),
         // 点击空白处收起键盘：GestureDetector 默认 deferToChild，
         // 输入框/按钮等子控件优先接管手势，点到空白区才命中这里。
         body: GestureDetector(

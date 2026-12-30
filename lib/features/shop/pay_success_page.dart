@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/router/app_router.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'shop_theme.dart';
 
@@ -32,11 +33,7 @@ class PaySuccessPage extends StatelessWidget {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: ShopColors.bg,
-        appBar: TNavBar(
-          title: const Text('支付成功'),
-          useDefaultBack: false,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '支付成功', showBack: false, inAppBar: true),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
           children: [

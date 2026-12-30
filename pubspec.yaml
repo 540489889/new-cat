@@ -56,6 +56,7 @@ dependencies:
   flutter_blue_plus: ^1.35.5 # 迁移自 f-cat：BLE 设备扫描/配网
   permission_handler: ^12.0.0+1 # 迁移自 f-cat：蓝牙/定位权限（设备配网）
   package_info_plus: ^10.2.2 # 读取应用版本号（关于页版本信息/热更新验证标记）
+  flutter_webrtc: ^1.8.0
 
 # 阿里云一键登录插件：使用本地补丁版（web 兼容 + 原生 SDK 修正）。
 # 与 f-cat 共用同一份补丁，SK 与包名/签名绑定。

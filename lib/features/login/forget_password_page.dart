@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/auth/auth_service.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 忘记密码 / 重置密码页。
@@ -118,11 +119,7 @@ class _ForgetPasswordPageState extends State<ForgetPasswordPage> {
       child: Scaffold(
         backgroundColor: _bg,
         resizeToAvoidBottomInset: false,
-        appBar: TNavBar(
-          title: const Text('重置密码'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '重置密码', inAppBar: true),
         body: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: () => FocusScope.of(context).unfocus(),

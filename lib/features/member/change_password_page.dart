@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/user/member_api.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 修改密码页（已登录状态，从「个人资料」进入）。
@@ -116,11 +117,7 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
       child: Scaffold(
         backgroundColor: _bg,
         resizeToAvoidBottomInset: false,
-        appBar: TNavBar(
-          title: const Text('修改密码'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '修改密码', inAppBar: true),
         body: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: () => FocusScope.of(context).unfocus(),

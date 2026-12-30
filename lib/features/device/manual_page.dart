@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/widgets/circle_top_bar.dart';
+import '../../shared/widgets/status_bar_style.dart';
 import 'device_theme.dart';
 import 'match_page.dart';
 
@@ -28,40 +30,27 @@ class ManualPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: DeviceColors.bg,
-      appBar: AppBar(
+    return StatusBarStyle(
+      child: Scaffold(
         backgroundColor: DeviceColors.bg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.keyboard_arrow_left,
-              color: DeviceColors.ink, size: 30),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        centerTitle: true,
-        title: const Text('手动连接',
-            style: TextStyle(
-                color: DeviceColors.ink,
-                fontSize: 17,
-                fontWeight: FontWeight.w600)),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < _devices.length; i++) ...[
-              if (i > 0) const SizedBox(height: 18),
-              Text(_devices[i].category,
-                  style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: DeviceColors.ink)),
-              const SizedBox(height: 12),
-              _DeviceCard(image: _devices[i].img, title: _devices[i].title),
+        appBar: const CircleTopBar(title: '手动连接', inAppBar: true),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < _devices.length; i++) ...[
+                if (i > 0) const SizedBox(height: 18),
+                Text(_devices[i].category,
+                    style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: DeviceColors.ink)),
+                const SizedBox(height: 12),
+                _DeviceCard(image: _devices[i].img, title: _devices[i].title),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

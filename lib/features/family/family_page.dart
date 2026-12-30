@@ -7,6 +7,7 @@ import '../../core/family/family_models.dart';
 import '../../core/family/family_state.dart';
 import '../../core/router/app_router.dart';
 import '../../core/user/user_state.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 「我的家庭」页（对接参考项目 f-cat 的 FamilyPage）。
@@ -112,11 +113,7 @@ class _FamilyPageState extends State<FamilyPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('我的家庭'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '我的家庭', inAppBar: true),
         body: Consumer<FamilyState>(
           builder: (context, family, _) {
             if (family.loading && !family.loaded) {

@@ -10,6 +10,8 @@ import '../../core/device/device_service.dart';
 import '../../core/family/family_state.dart';
 import 'result_page.dart';
 import 'wifi_picker_dialog.dart';
+import '../../shared/widgets/circle_top_bar.dart';
+import '../../shared/widgets/status_bar_style.dart';
 import 'device_theme.dart';
 
 /// 配网页面阶段枚举
@@ -516,21 +518,12 @@ class _ProvisionPageState extends State<ProvisionPage> {
         : widget.scanResult.device.advName;
     final deviceName = rawName.isNotEmpty ? rawName : '设备配网';
 
-    return Scaffold(
-      backgroundColor: DeviceColors.bg,
-      appBar: AppBar(
-        title: Text(deviceName),
+    return StatusBarStyle(
+      child: Scaffold(
         backgroundColor: DeviceColors.bg,
-        foregroundColor: DeviceColors.ink,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        titleTextStyle: const TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w600,
-          color: DeviceColors.ink,
-        ),
+        appBar: CircleTopBar(title: deviceName, inAppBar: true),
+        body: _buildBody(),
       ),
-      body: _buildBody(),
     );
   }
 

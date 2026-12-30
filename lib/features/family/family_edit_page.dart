@@ -7,6 +7,7 @@ import '../../core/family/family_models.dart';
 import '../../core/family/family_state.dart';
 import '../../core/http/api_client.dart';
 import '../../shared/widgets/image_picker_dialog.dart';
+import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 
 /// 编辑家庭：修改家庭名称、更换家庭头像。
@@ -120,11 +121,7 @@ class _FamilyEditPageState extends State<FamilyEditPage> {
     return StatusBarStyle(
       child: Scaffold(
         backgroundColor: _bg,
-        appBar: TNavBar(
-          title: const Text('编辑家庭'),
-          useDefaultBack: true,
-          useSafeArea: true,
-        ),
+        appBar: const CircleTopBar(title: '编辑家庭', inAppBar: true),
         body: ListView(
           padding: EdgeInsets.fromLTRB(12, 12, 12, bottom + 24),
           children: [
