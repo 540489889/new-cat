@@ -5,7 +5,7 @@ import '../../core/router/app_router.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import 'health_common.dart';
 
-/// 异常详情（HLT-06 查询 + HLT-07 标记已处理）。
+/// 异常详情（接口6-2 查询 + 接口6-3 忽略）。
 class HealthAnomalyDetailPage extends StatefulWidget {
   const HealthAnomalyDetailPage({
     super.key,
@@ -58,8 +58,8 @@ class _HealthAnomalyDetailPageState extends State<HealthAnomalyDetailPage> {
     if (_handling) return;
     final ok = await showConfirmDialog(
       context,
-      content: '确认将该异常标记为已处理吗？',
-      confirmText: '确认',
+      content: '确认忽略该异常吗？',
+      confirmText: '忽略',
     );
     if (!ok || !mounted) return;
     setState(() => _handling = true);
@@ -73,7 +73,7 @@ class _HealthAnomalyDetailPageState extends State<HealthAnomalyDetailPage> {
     });
     if (mounted) {
       TToast.showText(
-        res.isSuccess ? '已标记为已处理' : res.message,
+        res.isSuccess ? '已忽略该异常' : res.message,
         context: context,
       );
     }
@@ -129,9 +129,9 @@ class _HealthAnomalyDetailPageState extends State<HealthAnomalyDetailPage> {
                                 const SizedBox(height: 12),
                                 _InfoRow(
                                   label: '异常类型',
-                                  value: a.type.toUpperCase() == 'DEVICE'
-                                      ? '设备异常'
-                                      : '行为异常',
+                                  value: a.type.toUpperCase().contains('DRINK')
+                                      ? '饮水异常'
+                                      : (a.type.isEmpty ? '健康异常' : '行为异常'),
                                 ),
                                 _InfoRow(label: '发生日期', value: a.occurredDate),
                                 if (a.description.isNotEmpty)
@@ -200,7 +200,7 @@ class _HealthAnomalyDetailPageState extends State<HealthAnomalyDetailPage> {
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  _handling ? '处理中...' : '标记已处理',
+                  _handling ? '提交中...' : '忽略异常',
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,

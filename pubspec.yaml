@@ -39,6 +39,7 @@ dependencies:
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
   http: ^1.2.0
+  path_provider: ^2.1.6 # 宠物数字分身形象/视频本地缓存目录
   shared_preferences: ^2.2.2
   provider: ^6.1.2
   url_launcher: ^6.3.0
@@ -57,6 +58,7 @@ dependencies:
   permission_handler: ^12.0.0+1 # 迁移自 f-cat：蓝牙/定位权限（设备配网）
   package_info_plus: ^10.2.2 # 读取应用版本号（关于页版本信息/热更新验证标记）
   flutter_webrtc: ^1.8.0
+  record: 6.1.2
 
 # 阿里云一键登录插件：使用本地补丁版（web 兼容 + 原生 SDK 修正）。
 # 与 f-cat 共用同一份补丁，SK 与包名/签名绑定。

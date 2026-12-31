@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// 家庭设备模型
 ///
 /// 对应后端 `/app/home/device/list` 与 `/app/home/device/detail/{id}` 响应中的设备项。
@@ -109,7 +111,7 @@ class HomeDevice {
           json['bindTime'] as String? ?? json['bind_time'] as String?,
       updateTime:
           json['updateTime'] as String? ?? json['update_time'] as String?,
-      deviceSpecs: json['deviceSpecs'] as String?,
+      deviceSpecs: _asSpecsText(json['deviceSpecs']),
       devicePrice: _asDouble(json['devicePrice']),
       online: _asBool(json['online']),
       battery: _asInt(json['battery']),
@@ -179,4 +181,45 @@ bool? _asBool(dynamic v) {
     if (s == 'false' || s == '0') return false;
   }
   return null;
+}
+
+/// 规格字段可能是字符串、JSON 对象字符串或 Map：统一转为可读文案，
+/// 避免设备信息弹窗直接显示 `{...}` 原始对象。
+String? _asSpecsText(dynamic v) {
+  if (v == null) return null;
+  if (v is String) {
+    final s = v.trim();
+    if (s.isEmpty) return null;
+    // 形如 '{"a":"b"}' / '[1,2]' 的 JSON 字符串，尝试解析后格式化
+    if ((s.startsWith('{') && s.endsWith('}')) ||
+        (s.startsWith('[') && s.endsWith(']'))) {
+      try {
+        return _formatSpecs(jsonDecode(s));
+      } catch (_) {
+        return s;
+      }
+    }
+    return s;
+  }
+  return _formatSpecs(v);
+}
+
+String _formatSpecs(dynamic v) {
+  if (v == null) return '';
+  if (v is Map) {
+    return v.entries
+        .map((e) => '${e.key}: ${_scalar(e.value)}')
+        .join(' · ');
+  }
+  if (v is List) {
+    return v.map((e) => _scalar(e)).join(' · ');
+  }
+  return _scalar(v);
+}
+
+String _scalar(dynamic v) {
+  if (v == null) return '-';
+  if (v is Map) return jsonEncode(v);
+  if (v is List) return v.map((e) => _scalar(e)).join(' · ');
+  return v.toString();
 }

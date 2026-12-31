@@ -29,4 +29,22 @@ class ApiConfig {
 
   /// 公司信息（关于我们）
   static const String companyUrl = '$staticBase/company.html';
+
+  // ---------------- 阿里云百炼实时语音识别（Qwen-Audio-ASR-Streaming） ----------------
+
+  /// WebSocket 接入地址（北京地域；新加坡为
+  /// `wss://ap-southeast-1.maas.qianwenaiapi.com/api-ws/v1/inference`）
+  static const String dashscopeAsrWsUrl =
+      'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference';
+
+  /// 实时识别模型：qwen-audio-3.1-asr-flash-streaming / qwen-audio-4-asr-streaming
+  static const String dashscopeAsrModel = 'qwen-audio-3.1-asr-flash-streaming';
+
+  /// 百炼 API Key：可直接填在 defaultValue，或构建时用
+  /// `--dart-define=DASHSCOPE_API_KEY=sk-xxx` 注入。
+  /// 注意：正式版建议由服务端下发临时 API Key，避免长期 Key 硬编码在客户端。
+  static const String dashscopeApiKey = String.fromEnvironment(
+    'DASHSCOPE_API_KEY',
+    defaultValue: '',
+  );
 }

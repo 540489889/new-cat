@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -36,6 +37,7 @@ class _HomePageState extends State<HomePage>
   /// 待封面/视频取色后更新为视频真实底色。
   /// 页面固定背景色（不再跟随视频取色动态变化）。
   static const Color _bgColor = Color(0xFFEFE9E6);
+
   /// 头图是否锁定为全屏：默认即为全屏，点画面或上滑退出，退出后点视频可再次进入。
   bool _heroLocked = true;
 
@@ -158,13 +160,19 @@ class _HomePageState extends State<HomePage>
     });
   }
 
+  /// 下拉刷新：重新拉取今日 AI 日报与 Agent 动态
+  Future<void> _refreshHomeContent() async {
+    _dailyRetryCount = 0;
+    await Future.wait([_loadDailyReport(force: true), _loadAgentFeed()]);
+  }
+
   /// 拉取今日 AI 日报：`GET /app/dailyReport/today`
   ///
   /// 仅首次进入拉一次的话，若后端尚未生成或首次请求失败，页面会一直停在
   /// 「正在生成今日日报…」。这里改为：失败/空数据时自动退避重试，
   /// 回到前台时重新拉取，并把状态区分为「生成中 / 暂无 / 失败」供用户手动重试。
-  Future<void> _loadDailyReport() async {
-    if (_dailyLoading) return;
+  Future<void> _loadDailyReport({bool force = false}) async {
+    if (_dailyLoading && !force) return;
     _dailyRetryTimer?.cancel();
     _dailyLoading = true;
     final res = await DailyReportApi.fetchToday();
@@ -193,7 +201,8 @@ class _HomePageState extends State<HomePage>
     // 日报按家庭维度生成：账号未加入家庭时接口返回「未找到所属家庭」，
     // 此时重试无意义，引导用户去创建/加入家庭，加入成功后自动重拉。
     final noFamily = !res.isSuccess && res.message.contains('家庭');
-    final empty = res.isSuccess;
+    // isEmpty：后端返回「暂无日报数据」等空态，属于「还没生成」而非请求失败
+    final empty = res.isSuccess || res.isEmpty;
     setState(() {
       _dailyNoFamily = noFamily;
       _dailyEmpty = empty;
@@ -253,13 +262,29 @@ class _HomePageState extends State<HomePage>
     _loadDailyReport();
   }
 
-  /// 摘要占位文案：区分「未加入家庭 / 生成中 / 暂无 / 失败」
+  /// 摘要占位主标题：区分「未加入家庭 / 失败 / 暂无 / 生成中」
   String _dailyPlaceholder() {
-    if (_dailyNoFamily) return '创建或加入家庭后可查看 AI 日报，点击去创建';
-    if (_dailyError != null) return '日报加载失败，点击重试';
-    if (_dailyEmpty) return '今日日报暂未生成，点击刷新';
+    if (_dailyNoFamily) return '创建或加入家庭后可查看 AI 日报';
+    if (_dailyError != null) return '日报加载失败';
+    if (_dailyEmpty) return '今日日报暂未生成';
     return '正在生成今日日报…';
   }
+
+  /// 摘要占位副说明：告诉用户下一步能做什么
+  String _dailyPlaceholderHint() {
+    if (_dailyNoFamily) return '点击前往创建或加入家庭';
+    if (_dailyError != null) return '点一下重试，或稍后再来看看';
+    if (_dailyEmpty) return '稍后会自动刷新，也可点右侧按钮手动刷新';
+    return '稍后会自动展示在这里';
+  }
+
+  /// 摘要占位是否处于「生成中」（显示转圈而不是刷新按钮）
+  bool get _dailyPlaceholderLoading =>
+      !_dailyNoFamily && _dailyError == null && !_dailyEmpty;
+
+  /// 占位态右侧动作图标：未加入家庭是「前往」，其余是「刷新」
+  IconData get _dailyPlaceholderAction =>
+      _dailyNoFamily ? Icons.chevron_right : Icons.refresh;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -390,150 +415,162 @@ class _HomePageState extends State<HomePage>
           // 固定背景色（不再根据视频颜色动态变化）
           backgroundColor: _bgColor,
           body: Stack(
-          children: [
-            // 头图（最底层，钉在顶部不动）：占屏高约 42%，点击时展开铺满整屏
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: heroH,
-              child: GestureDetector(
-                // 点击视频进入全屏；子树是 IgnorePointer，需用 opaque
-                // 让 GestureDetector 自己参与命中测试，否则点击收不到
-                behavior: HitTestBehavior.opaque,
-                onTap: _enterHeroFullscreen,
-                child: IgnorePointer(
-                  child: AnimatedBuilder(
-                    animation: _lockCtrl,
-                    child: _HeroVideo(
-                      // 头图比可视区更大，给展开留出余量
-                      height: heroH * _kHeroOverscan,
-                      bgColor: _bgColor,
-                    ),
-                    builder: (context, child) => _HeroParallax(
-                      // 点击锁定后由 _lockCtrl 驱动画面撑满整屏
-                      progress: _lockCtrl.value,
-                      height: heroH,
-                      fullHeight: screenH,
-                      child: child!,
+            children: [
+              // 头图（最底层，钉在顶部不动）：占屏高约 42%，点击时展开铺满整屏
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: heroH,
+                child: GestureDetector(
+                  // 点击视频进入全屏；子树是 IgnorePointer，需用 opaque
+                  // 让 GestureDetector 自己参与命中测试，否则点击收不到
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _enterHeroFullscreen,
+                  child: IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: _lockCtrl,
+                      child: _HeroVideo(
+                        // 头图比可视区更大，给展开留出余量
+                        height: heroH * _kHeroOverscan,
+                        bgColor: _bgColor,
+                      ),
+                      builder: (context, child) => _HeroParallax(
+                        // 点击锁定后由 _lockCtrl 驱动画面撑满整屏
+                        progress: _lockCtrl.value,
+                        height: heroH,
+                        fullHeight: screenH,
+                        child: child!,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            // 内容面板（上层）：顶部圆角压在视频下沿，面板内独立滚动；
-            // 视频全屏时整块面板被推下屏幕。
-            Positioned(
-              top: panelTop,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: AnimatedBuilder(
-                animation: _lockCtrl,
-                builder: (context, child) => Transform.translate(
-                  // 面板顶边始终跟着视频底边走：正常时压 16px，全屏时出画
-                  offset: Offset(0, (screenH - panelTop) * _lockCtrl.value),
-                  child: child,
-                ),
-                child: ClipRRect(
-                  // 顶部圆角压在视频下沿，形成「上视频、下面板」的卡片衔接
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(12),
+              // 内容面板（上层）：顶部圆角压在视频下沿，面板内独立滚动；
+              // 视频全屏时整块面板被推下屏幕。
+              Positioned(
+                top: panelTop,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: AnimatedBuilder(
+                  animation: _lockCtrl,
+                  builder: (context, child) => Transform.translate(
+                    // 面板顶边始终跟着视频底边走：正常时压 16px，全屏时出画
+                    offset: Offset(0, (screenH - panelTop) * _lockCtrl.value),
+                    child: child,
                   ),
-                  child: Column(
-                    children: [
-                      // AI日报标题条：固定在面板顶部，不随内容滚动
-                      _AiDailyHeader(
-                        // 优先用接口返回的 createdAt，未取到前回退本地日期
-                        dateText: _dailyReportTime ?? dailyDateText,
-                      ),
-                      // 标题条以下的内容独立滚动
-                      Expanded(
-                        child: CustomScrollView(
-                          controller: _contentScroll,
-                          physics: const BouncingScrollPhysics(
-                            parent: AlwaysScrollableScrollPhysics(),
+                  child: ClipRRect(
+                    // 顶部圆角压在视频下沿，形成「上视频、下面板」的卡片衔接
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(12),
+                    ),
+                    // 面板整体铺不透明底色，避免下拉刷新时缝隙透出下方视频
+                    child: ColoredBox(
+                      color: _bgColor,
+                      child: Column(
+                        children: [
+                          // AI日报标题条：固定在面板顶部，不随内容滚动
+                          _AiDailyHeader(
+                            // 优先用接口返回的 createdAt，未取到前回退本地日期
+                            dateText: _dailyReportTime ?? dailyDateText,
                           ),
-                          slivers: [
-                            SliverToBoxAdapter(
-                              child: Container(
-                                color: _bgColor,
-                                // 底部 bottomInset + 76 避开胶囊 TabBar 与 AI 浮条
-                                padding:
-                                    EdgeInsets.only(bottom: bottomInset + 76),
-                                child: Column(
-                                  children: [
-                                    // 与上方标题条留出间距，避免卡片顶边贴死
-                                    const SizedBox(height: 12),
-                                    // AI 日报摘要卡：文案来自 /app/dailyReport/today
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      child: _AiDailySummary(
-                                        summary: _dailySummary,
-                                        tags: _dailyTags,
-                                        placeholder: _dailyPlaceholder(),
-                                        onRetry: _onDailyRetryTap,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    // 日报下方的内容左右留白，避免贴屏幕边缘；
-                                    // Agent 动态 / 时间线动态改为同卡内 tab 切换
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      child: _ActivityCard(
-                                        activities: _agentActivities,
-                                        loading: _agentLoading,
-                                      ),
-                                    ),
-                                  ],
+                          // 标题条以下的内容独立滚动；下拉可刷新 AI 日报与 Agent 动态
+                          Expanded(
+                            child: RefreshIndicator(
+                              onRefresh: _refreshHomeContent,
+                              color: const Color(0xFF7F6370),
+                              child: CustomScrollView(
+                                controller: _contentScroll,
+                                physics: const BouncingScrollPhysics(
+                                  parent: AlwaysScrollableScrollPhysics(),
                                 ),
+                                slivers: [
+                                  SliverToBoxAdapter(
+                                    child: Container(
+                                      color: _bgColor,
+                                      // 底部 bottomInset + 76 避开胶囊 TabBar 与 AI 浮条
+                                      padding: EdgeInsets.only(
+                                        bottom: bottomInset + 76,
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          // 与上方标题条留出间距，避免卡片顶边贴死
+                                          const SizedBox(height: 12),
+                                          // AI 日报摘要卡：文案来自 /app/dailyReport/today
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                            ),
+                                            child: _AiDailySummary(
+                                              summary: _dailySummary,
+                                              tags: _dailyTags,
+                                              placeholder: _dailyPlaceholder(),
+                                              hint: _dailyPlaceholderHint(),
+                                              loading: _dailyPlaceholderLoading,
+                                              actionIcon: _dailyPlaceholderAction,
+                                              onRetry: _onDailyRetryTap,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 12),
+                                          // 日报下方的内容左右留白，避免贴屏幕边缘；
+                                          // Agent 动态 / 时间线动态改为同卡内 tab 切换
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                            ),
+                                            child: _ActivityCard(
+                                              activities: _agentActivities,
+                                              loading: _agentLoading,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            // 全屏锁定时的交互层：点画面任意处、或上滑都能退出全屏；
-            // 内容可滚动处仍由滚动视图接管拖动，不会互相干扰。
-            // 同时吃掉点击，避免误触被画面盖住的卡片（那些卡片此时不可见）
-            if (_heroLocked)
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: _exitHeroFullscreen,
-                  onVerticalDragStart: (_) => _heroLockDragDy = 0,
-                  onVerticalDragUpdate: (details) {
-                    _heroLockDragDy += details.delta.dy;
-                    if (_heroLockDragDy < -24) _exitHeroFullscreen();
-                  },
+              // 全屏锁定时的交互层：点画面任意处、或上滑都能退出全屏；
+              // 内容可滚动处仍由滚动视图接管拖动，不会互相干扰。
+              // 同时吃掉点击，避免误触被画面盖住的卡片（那些卡片此时不可见）
+              if (_heroLocked)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: _exitHeroFullscreen,
+                    onVerticalDragStart: (_) => _heroLockDragDy = 0,
+                    onVerticalDragUpdate: (details) {
+                      _heroLockDragDy += details.delta.dy;
+                      if (_heroLockDragDy < -24) _exitHeroFullscreen();
+                    },
+                  ),
                 ),
+              // 全屏气泡问候：暂时停用（组件保留，取消注释即可恢复）
+              // if (_heroLocked)
+              //   Positioned.fill(
+              //     child: IgnorePointer(
+              //       child: _HeroChatBubble(topInset: topInset),
+              //     ),
+              //   ),
+              // 顶部宠物切换条（宠物名 + 消息铃铛）：常驻在视频上方，
+              // 内容面板不再盖过视频，因此无需随滚动淡出
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _PetSwitchBar(topInset: topInset),
               ),
-            // 全屏气泡问候：暂时停用（组件保留，取消注释即可恢复）
-            // if (_heroLocked)
-            //   Positioned.fill(
-            //     child: IgnorePointer(
-            //       child: _HeroChatBubble(topInset: topInset),
-            //     ),
-            //   ),
-            // 顶部宠物切换条（宠物名 + 消息铃铛）：常驻在视频上方，
-            // 内容面板不再盖过视频，因此无需随滚动淡出
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: _PetSwitchBar(topInset: topInset),
-            ),
-            // 毛玻璃吸顶条：内容最多压过画面一半，顶部始终有画面与切换条，
-            // 这条暂时不需要（实现保留在 _GlassTopBar，需要时放开注释）
-            /*
+              // 毛玻璃吸顶条：内容最多压过画面一半，顶部始终有画面与切换条，
+              // 这条暂时不需要（实现保留在 _GlassTopBar，需要时放开注释）
+              /*
             Positioned(
               top: 0,
               left: 0,
@@ -541,63 +578,63 @@ class _HomePageState extends State<HomePage>
               child: _GlassTopBar(topInset: topInset),
             ),
             */
-            // 底部 AI 问答浮条：与健康页/宠物页一致，紧贴胶囊 TabBar 上方；
-            // 内容向下滚动时下滑淡出避让内容，向上滚动或回到顶部时重新滑入
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: bottomInset + 8,
-              child: IgnorePointer(
-                ignoring: _aiBarHidden,
-                child: AnimatedSlide(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  offset: _aiBarHidden ? const Offset(0, 1.4) : Offset.zero,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 180),
-                    opacity: _aiBarHidden ? 0 : 1,
-                    // 点击浮条进入 AI 对话（语音暂未接入，整条作为入口）
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () =>
-                          Navigator.of(context).pushNamed(AppRoutes.aiChat),
-                      child: const _AiBar(),
+              // 底部 AI 问答浮条：与健康页/宠物页一致，紧贴胶囊 TabBar 上方；
+              // 内容向下滚动时下滑淡出避让内容，向上滚动或回到顶部时重新滑入
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: bottomInset + 8,
+                child: IgnorePointer(
+                  ignoring: _aiBarHidden,
+                  child: AnimatedSlide(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    offset: _aiBarHidden ? const Offset(0, 1.4) : Offset.zero,
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 180),
+                      opacity: _aiBarHidden ? 0 : 1,
+                      // 点击浮条进入 AI 对话（语音暂未接入，整条作为入口）
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () =>
+                            Navigator.of(context).pushNamed(AppRoutes.aiChat),
+                        child: const _AiBar(),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            // 视频全屏时，内容列表被推到屏幕外：把 AI 日报与最新一条 Agent 动态
-            // 压成一张小卡贴在视频上，点一下即退出全屏回看完整内容
-            Positioned(
-              left: 16,
-              right: 16,
-              // 问答条（48 高 + 8 底距）上方再留 12
-              bottom: bottomInset + 68,
-              child: IgnorePointer(
-                ignoring: !_heroLocked,
-                child: AnimatedOpacity(
-                  opacity: _heroLocked ? 1 : 0,
-                  duration: _kHeroLockDuration,
-                  curve: Curves.easeOut,
-                  child: _HeroInsightPanel(
-                    dateText: _dailyReportTime ?? dailyDateText,
-                    summary: _dailySummary,
-                    // 全屏浮层点击用于退出全屏，这里不提示「点击去...」
-                    placeholder: _dailyNoFamily
-                        ? '创建或加入家庭后可查看 AI 日报'
-                        : _dailyPlaceholder(),
-                    latestActivity: _agentActivities.isNotEmpty
-                        ? _agentActivities.first
-                        : null,
-                    onTap: _exitHeroFullscreen,
+              // 视频全屏时，内容列表被推到屏幕外：把 AI 日报与最新一条 Agent 动态
+              // 压成一张小卡贴在视频上，点一下即退出全屏回看完整内容
+              Positioned(
+                left: 16,
+                right: 16,
+                // 问答条（48 高 + 8 底距）上方再留 12
+                bottom: bottomInset + 68,
+                child: IgnorePointer(
+                  ignoring: !_heroLocked,
+                  child: AnimatedOpacity(
+                    opacity: _heroLocked ? 1 : 0,
+                    duration: _kHeroLockDuration,
+                    curve: Curves.easeOut,
+                    child: _HeroInsightPanel(
+                      dateText: _dailyReportTime ?? dailyDateText,
+                      summary: _dailySummary,
+                      // 全屏浮层点击用于退出全屏，这里不提示「点击去...」
+                      placeholder: _dailyNoFamily
+                          ? '创建或加入家庭后可查看 AI 日报'
+                          : _dailyPlaceholder(),
+                      latestActivity: _agentActivities.isNotEmpty
+                          ? _agentActivities.first
+                          : null,
+                      onTap: _exitHeroFullscreen,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -827,9 +864,10 @@ class _HeroClip extends CustomClipper<Rect> {
 }
 
 /// 顶部视频区：全宽通栏、从屏幕最顶端（含状态栏）铺下来，无圆角。
-/// 视频地址来自后端「宠物展示信息」接口（/app/pet/show 的 mediaUrl）。
-/// 未查询到视频或视频未就绪时显示封面图（接口 imgUrl，无则本地
-/// group-1.png 兜底），视频就绪后封面淡出、media_kit 静音循环播放。
+/// 展示资源由 [PetState] 提供：本地缓存命中时用本地图片/视频文件，
+/// 未命中时用 /app/pet/queryAvatar 返回的远端 imgUrl 与随机 action 视频。
+/// 先展示图片，视频加载就绪后封面淡出、media_kit 静音循环播放；
+/// 无视频或加载失败时保持图片（无则本地 group-1.png 兜底）。
 /// 标题叠加在视频之上，点击宠物名 / 切换图标弹出宠物选择面板。
 class _HeroVideo extends StatefulWidget {
   /// 固定页面背景色，用于视频底部渐变融入。
@@ -850,6 +888,9 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
   VideoController? _controller;
   bool _ready = false;
   String? _openedUrl;
+
+  /// 当前视频 open + play 已完成（但首帧可能还没解码出来）
+  bool _mediaLoaded = false;
 
   /// 切换宠物序号：用于丢弃上一个宠物遗留的异步回调（open / 取色）。
   int _openSeq = 0;
@@ -888,20 +929,25 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
       _player!.seek(Duration.zero);
       _player!.play();
     });
-    // 首帧渲染后淡入视频层，并按视频真实宽高比调整高度
+    // 宽度变化仅用于更新宽高比；不在此处置 _ready，
+    // 因为 width 事件在 open 解析元数据时就可能触发，此时首帧画面尚未渲染，
+    // 提前淡入视频层会先黑屏 2~3 秒（尤其首次安装远端视频需缓冲时）。
     _player!.stream.width.listen((w) {
       debugPrint('[HeroVideo] width=$w');
       _updateAspect();
-      // 只接受「当前已打开的视频 == 当前选中宠物视频」的首帧，
-      // 避免切换宠物过程中旧视频的宽高事件提前把旧画面淡入。
-      final url = _petState?.mediaUrl;
-      final matches = _openedUrl != null && _openedUrl == url;
-      if (w != null && w > 0 && mounted && !_ready && matches) {
-        setState(() => _ready = true);
-        debugPrint('[HeroVideo] ready=true');
-      }
     });
     _player!.stream.height.listen((_) => _updateAspect());
+    // 真正开始出帧（播放位置推进）后再淡入视频层，避免黑屏过渡
+    _player!.stream.position.listen((pos) {
+      if (!mounted || _ready || !_mediaLoaded) return;
+      final url = _petState?.mediaUrl;
+      final matches = _openedUrl != null && _openedUrl == url;
+      final w = _player?.state.width ?? 0;
+      if (matches && pos > Duration.zero && w > 0) {
+        setState(() => _ready = true);
+        debugPrint('[HeroVideo] ready=true pos=$pos');
+      }
+    });
   }
 
   /// 根据播放器当前真实宽高计算视频比例，驱动 Hero 高度按满宽自适应，
@@ -924,6 +970,7 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
     // 当前宠物无视频：停掉播放、回退封面
     if (url == null || url.isEmpty) {
       _openedUrl = null;
+      _mediaLoaded = false;
       _player!.pause();
       // 必须退回封面，否则切换后顶部仍停着上一个宠物的画面
       if (_ready) setState(() => _ready = false);
@@ -931,6 +978,7 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
     }
     if (_openedUrl != url) {
       _openedUrl = url;
+      _mediaLoaded = false;
       // 切换瞬间先回退封面，等新视频首帧就绪再淡入，避免新旧画面串台
       if (_ready) setState(() => _ready = false);
       // 不重置比例：盒子高度始终沿用视频高度，图片态也保持同一高度，避免跳动。
@@ -941,12 +989,16 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
             if (seq != _openSeq || !mounted) return;
             debugPrint('[HeroVideo] open ok, play');
             _updateAspect();
+            _mediaLoaded = true;
             _player!.play();
           })
           .catchError((e) {
             // 播放失败：退回封面图
             debugPrint('[HeroVideo] open error: $e');
-            if (seq == _openSeq && mounted) setState(() => _ready = false);
+            if (seq == _openSeq && mounted) {
+              _mediaLoaded = false;
+              setState(() => _ready = false);
+            }
           });
     }
   }
@@ -972,6 +1024,33 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
       // 后台 / 被回收时主动暂停，避免后台空耗资源
       _player?.pause();
     }
+  }
+
+  /// 封面图片：优先本地缓存文件，其次远端 imgUrl；
+  /// 未就绪 / 加载中 / 失败时统一显示 cat.png 占位图（避免加载期间空白）。
+  Widget _coverImage(PetState pet) {
+    final url = pet.coverUrl;
+    final fallback = Image.asset('assets/images/cat.png', fit: BoxFit.cover);
+    if (url == null || url.isEmpty) return fallback;
+    // 网络图片必须有 http(s) scheme，其余（相对路径/非法地址）直接占位
+    if (!pet.coverIsLocal && !url.startsWith('http')) return fallback;
+    if (pet.coverIsLocal) {
+      return Image.file(
+        File(url),
+        fit: BoxFit.cover,
+        frameBuilder: (_, child, frame, wasSyncLoaded) =>
+            (wasSyncLoaded || frame != null) ? child : fallback,
+        errorBuilder: (_, _, _) => fallback,
+      );
+    }
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      // 首帧解码完成前先显示 cat.png，避免远端图片加载期间整块空白
+      frameBuilder: (_, child, frame, wasSyncLoaded) =>
+          (wasSyncLoaded || frame != null) ? child : fallback,
+      errorBuilder: (_, _, _) => fallback,
+    );
   }
 
   @override
@@ -1012,23 +1091,15 @@ class _HeroVideoState extends State<_HeroVideo> with WidgetsBindingObserver {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 封面：优先接口返回的 imgUrl（网络图），否则本地兜底图
+              // 常驻占位图：无论封面图片加载中/失败、还是视频层尚未渲染出画面，
+              // 都不会露出页面底色；真实封面/视频就绪后覆盖在其上。
+              Image.asset('assets/images/cat.png', fit: BoxFit.cover),
+              // 封面：本地缓存命中时用本地文件，否则用接口 imgUrl（网络图），
+              // 加载中/失败时回退 cat.png 占位
               AnimatedOpacity(
                 opacity: showVideo ? 0.0 : 1.0,
                 duration: const Duration(milliseconds: 500),
-                child: pet.coverUrl != null && pet.coverUrl!.isNotEmpty
-                    ? Image.network(
-                        pet.coverUrl!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Image.asset(
-                          'assets/images/group-1.png',
-                          fit: BoxFit.cover,
-                        ),
-                      )
-                    : Image.asset(
-                        'assets/images/group-1.png',
-                        fit: BoxFit.cover,
-                      ),
+                child: _coverImage(pet),
               ),
               // 视频就绪后直接播放（淡入覆盖在封面之上，封面随即淡出）
               if (controller != null)
@@ -1093,10 +1164,7 @@ class _NoPetFeatureRow extends StatelessWidget {
           if (i > 0) const SizedBox(width: 18),
           Icon(items[i].$1, size: 14, color: color),
           const SizedBox(width: 5),
-          Text(
-            items[i].$2,
-            style: const TextStyle(fontSize: 12, color: color),
-          ),
+          Text(items[i].$2, style: const TextStyle(fontSize: 12, color: color)),
         ],
       ],
     );
@@ -1541,7 +1609,7 @@ class _HeroInsightPanel extends StatelessWidget {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        latestActivity?.title ?? 'Agent 动态',
+                        latestActivity?.title ?? '宠物动态',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1708,21 +1776,35 @@ class _AiDailySummary extends StatelessWidget {
     this.summary,
     this.tags = const [],
     this.placeholder = '正在生成今日日报…',
+    this.hint = '',
+    this.loading = false,
+    this.actionIcon = Icons.refresh,
     this.onRetry,
   });
 
   static const Color _theme = Color(0xFF7F6370);
   static const Color _titleColor = Color(0xFF3D2E33);
+  static const Color _subColor = Color(0xFFA89EA2);
   static const Color _chipBg = Color(0xFFF5F1EF);
+  static const Color _iconBg = Color(0xFFF3ECEA);
 
-  /// 接口返回的日报摘要（summary）；为空时显示占位文案
+  /// 接口返回的日报摘要（summary）；为空时显示占位态
   final String? summary;
 
   /// 接口返回的健康标签（tags）
   final List<String> tags;
 
-  /// 摘要为空时的占位文案（区分生成中 / 暂无 / 失败）
+  /// 占位态主标题（区分生成中 / 暂无 / 失败 / 未加入家庭）
   final String placeholder;
+
+  /// 占位态副说明（告诉用户下一步能做什么）
+  final String hint;
+
+  /// 占位态是否处于「生成中」：左侧换转圈、右侧不显示动作按钮
+  final bool loading;
+
+  /// 占位态右侧动作图标（刷新 / 前往）
+  final IconData actionIcon;
 
   /// 无摘要时点击卡片重试
   final VoidCallback? onRetry;
@@ -1730,7 +1812,6 @@ class _AiDailySummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasSummary = summary?.trim().isNotEmpty ?? false;
-    final title = hasSummary ? summary!.trim() : placeholder;
     final canRetry = !hasSummary && onRetry != null;
 
     final card = Container(
@@ -1748,111 +1829,8 @@ class _AiDailySummary extends StatelessWidget {
       ),
       child: Padding(
         // 顶部留白：标题条已改为直角背景，内容需与标题拉开距离
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 内容：爪印图标 + 摘要文案
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF3ECEA),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Icon(Icons.pets, color: _theme, size: 24),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: _titleColor,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                      // 无摘要时给出刷新提示（整卡可点重试）
-                      if (canRetry) ...[
-                        const SizedBox(width: 6),
-                        const Padding(
-                          padding: EdgeInsets.only(top: 2),
-                          child: Icon(Icons.refresh, size: 16, color: _theme),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            // 底部：接口返回的健康标签 + 详情入口
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final tag in tags)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _chipBg,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            tag,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF7F6370),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(context).pushNamed(
-                    AppRoutes.aiDailyList,
-                  ),
-                  child: const Row(
-                    children: [
-                      Text(
-                        '更多',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF7F6370),
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right,
-                        size: 16,
-                        color: Color(0xFF7F6370),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+        padding: EdgeInsets.fromLTRB(14, 10, 14, hasSummary ? 12 : 10),
+        child: hasSummary ? _buildSummary(context) : _buildPlaceholder(),
       ),
     );
 
@@ -1862,6 +1840,168 @@ class _AiDailySummary extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onRetry,
       child: card,
+    );
+  }
+
+  /// 空态：图标 + 主标题/副说明 + 右侧圆形动作按钮（不再把提示语拼进标题）
+  Widget _buildPlaceholder() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: _iconBg,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          alignment: Alignment.center,
+          child: loading
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _theme,
+                  ),
+                )
+              : const Icon(Icons.pets, color: _theme, size: 22),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                placeholder,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: _titleColor,
+                  height: 1.35,
+                ),
+              ),
+              if (hint.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  hint,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: _subColor,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (!loading) ...[
+          const SizedBox(width: 10),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: const BoxDecoration(
+              color: _chipBg,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Icon(actionIcon, size: 18, color: _theme),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 有摘要：爪印 + 摘要文案 + 标签行 + 「更多」入口
+  Widget _buildSummary(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 内容：爪印图标 + 摘要文案
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: _iconBg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: const Icon(Icons.pets, color: _theme, size: 24),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                summary!.trim(),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: _titleColor,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        // 底部：接口返回的健康标签 + 详情入口
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final tag in tags)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _chipBg,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        tag,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF7F6370),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () =>
+                  Navigator.of(context).pushNamed(AppRoutes.aiDailyList),
+              child: const Row(
+                children: [
+                  Text(
+                    '更多',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF7F6370),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: Color(0xFF7F6370),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -1905,7 +2045,7 @@ class _ActivityCardState extends State<_ActivityCard> {
         children: [
           Row(
             children: [
-              _tab('Agent动态', 0),
+              _tab('宠物动态', 0),
               const SizedBox(width: 24),
               _tab('时间线动态', 1),
             ],
@@ -2017,9 +2157,7 @@ class _AgentDynamicList extends StatelessWidget {
     if (activities.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 16),
-        child: Center(
-          child: EmptyView(text: '暂无 Agent 动态', compact: true),
-        ),
+        child: Center(child: EmptyView(text: '暂无宠物动态', compact: true)),
       );
     }
 
@@ -2052,10 +2190,12 @@ class _AgentBlock extends StatelessWidget {
     final isSuggestion = activity.isSuggestion;
     // type: insight(洞察) / suggestion(建议)
     final badgeLabel = isSuggestion ? '建议' : '洞察';
-    final badgeFg =
-        isSuggestion ? const Color(0xFF7F6370) : const Color(0xFFD98A2B);
-    final badgeBg =
-        isSuggestion ? const Color(0xFFF3ECEA) : const Color(0xFFFAEDD8);
+    final badgeFg = isSuggestion
+        ? const Color(0xFF7F6370)
+        : const Color(0xFFD98A2B);
+    final badgeBg = isSuggestion
+        ? const Color(0xFFF3ECEA)
+        : const Color(0xFFFAEDD8);
     final deviceSn = activity.deviceSn.trim();
 
     return Container(
@@ -2078,11 +2218,7 @@ class _AgentBlock extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
-                child: Icon(
-                  isSuggestion ? Icons.lightbulb_outline : Icons.insights,
-                  color: Colors.white,
-                  size: 22,
-                ),
+                child: Icon(_activityIcon, color: Colors.white, size: 22),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -2112,10 +2248,7 @@ class _AgentBlock extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 3,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: badgeBg,
                   borderRadius: BorderRadius.circular(8),
@@ -2148,15 +2281,29 @@ class _AgentBlock extends StatelessWidget {
           // 操作按钮仅「建议」类动态展示；「洞察」类只是信息展示，无需问问AI
           if (isSuggestion) ...[
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(child: _buildSecondaryButton(context)),
-              ],
-            ),
+            Row(children: [Expanded(child: _buildSecondaryButton(context))]),
           ],
         ],
       ),
     );
+  }
+
+  /// 按活动 type 映射图标：饮水体积用水滴、饮水次数用杯子，low 为描边、high 为实心。
+  IconData get _activityIcon {
+    switch (activity.type.toLowerCase()) {
+      case 'drink_volume_low':
+        return Icons.water_drop_outlined;
+      case 'drink_volume_high':
+        return Icons.water_drop;
+      case 'drink_count_low':
+        return Icons.local_drink_outlined;
+      case 'drink_count_high':
+        return Icons.local_drink;
+      case 'suggestion':
+        return Icons.lightbulb_outline;
+      default:
+        return Icons.insights;
+    }
   }
 
   Widget _buildSecondaryButton(BuildContext context) {
@@ -2260,9 +2407,10 @@ class _TimelineDynamicListState extends State<_TimelineDynamicList> {
 
   _TimelineData _fromEvent(HomeTimelineEvent e) {
     final deviceLabel = homeDeviceTypeLabel(e.deviceType);
-    final source = [deviceLabel, e.deviceSn]
-        .where((s) => s.isNotEmpty)
-        .join(' · ');
+    final source = [
+      deviceLabel,
+      e.deviceSn,
+    ].where((s) => s.isNotEmpty).join(' · ');
     return _TimelineData(
       time: e.timeLabel,
       source: source.isEmpty ? '' : '来自 $source',
@@ -2327,9 +2475,7 @@ class _TimelineDynamicListState extends State<_TimelineDynamicList> {
     }
     if (!mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => MemoryVideoPlayerPage(url: url),
-      ),
+      MaterialPageRoute<void>(builder: (_) => MemoryVideoPlayerPage(url: url)),
     );
   }
 
@@ -2383,10 +2529,7 @@ class _TimelineDynamicListState extends State<_TimelineDynamicList> {
               onPressed: _loadingMore ? null : () => _load(refresh: false),
               child: Text(
                 _loadingMore ? '加载中...' : '加载更多',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF7F6370),
-                ),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF7F6370)),
               ),
             ),
           ),
@@ -2531,7 +2674,12 @@ class _MediaThumb extends StatelessWidget {
         ),
       );
     }
-    return Image.asset(url, width: double.infinity, height: 92, fit: BoxFit.cover);
+    return Image.asset(
+      url,
+      width: double.infinity,
+      height: 92,
+      fit: BoxFit.cover,
+    );
   }
 
   @override

@@ -2,35 +2,87 @@ import 'package:flutter/foundation.dart';
 
 import '../http/api_client.dart';
 
-/// 健康域接口封装（HLT-01 ~ HLT-07、HLT-14/15，以及 /care/** 关联接口 HLT-08~13/16）。
+/// 健康域接口封装（对接《健康接口前端对接文档》2026-12-30 版）。
+///
+/// - 首屏：/health/weekly + /health/today + /health/anomalies + /care/reminders 组合
+/// - 体重：/health/vitals/weight/{current,chart,records} + record / 修改 / 删除
+/// - 报告：/health/reports、/health/reports/{reportId}
+/// - 异常：/health/anomalies、/health/anomalies/{anomalyId}、/ignore
+/// - 护理：/care/reminders、/care/records（写操作带 version 乐观锁）
 class HealthApi {
   HealthApi._();
 
-  // ---------------------------------------------------------------- HLT-01
-  /// 健康 Tab 首屏聚合。
-  static Future<HealthOverviewResult> fetchOverview({
+  /// 健康 Tab 首屏数据：4 个接口并行请求，各块独立判空，失败隔离。
+  static Future<HomeHealthData> fetchHomeData({int? petId}) async {
+    final results = await Future.wait<Object?>([
+      fetchWeekly(petId: petId),
+      fetchTodayMetrics(petId: petId),
+      fetchAnomalies(petId: petId, pageSize: 2),
+      fetchCareReminders(petId: petId, pageSize: 3),
+    ]);
+    final weekly = results[0] as HealthApiResult<WeeklyReport>;
+    final today = results[1] as HealthApiResult<List<LatestMetric>>;
+    final anomalies = results[2] as HealthApiResult<PagedResult<HealthAnomaly>>;
+    final care = results[3] as HealthApiResult<PagedResult<CareReminder>>;
+    return HomeHealthData(
+      weekly: weekly.isSuccess ? weekly.data : null,
+      todayMetrics: today.isSuccess ? (today.data ?? const []) : const [],
+      anomalies: anomalies.isSuccess ? (anomalies.data?.rows ?? const []) : const [],
+      anomalyTotal: anomalies.isSuccess ? (anomalies.data?.total ?? 0) : 0,
+      careReminders: care.isSuccess ? (care.data?.rows ?? const []) : const [],
+      careTotal: care.isSuccess ? (care.data?.total ?? 0) : 0,
+    );
+  }
+
+  // ------------------------------------------------ 接口1 本周健康（最新周报）
+  /// `GET /app/health/weekly`，无周报时 data=null（非错误）。
+  static Future<HealthApiResult<WeeklyReport>> fetchWeekly({
     int? petId,
-    String? weekStart,
   }) async {
     final params = <String, dynamic>{};
     if (petId != null && petId > 0) params['petId'] = petId;
-    if (weekStart != null && weekStart.isNotEmpty) params['weekStart'] = weekStart;
     final res = await ApiClient.instance.get(
-      '/app/health/overview',
+      '/app/health/weekly',
       queryParams: params.isEmpty ? null : params,
     );
     debugPrint(
-      '[Health] /app/health/overview params=$params '
+      '[Health] /app/health/weekly params=$params '
       'isSuccess=${res.isSuccess} msg=${res.message}',
     );
-    if (!res.isSuccess) return HealthOverviewResult.fail(res.message);
-    return HealthOverviewResult.ok(HealthOverview.fromJson(res.asMap));
+    if (!res.isSuccess) return HealthApiResult.fail(res.message);
+    final raw = res.data;
+    if (raw is! Map || raw.isEmpty) return HealthApiResult.ok(null);
+    return HealthApiResult.ok(
+      WeeklyReport.fromJson(Map<String, dynamic>.from(raw)),
+    );
   }
 
-  // ---------------------------------------------------------------- HLT-02
-  /// 体征/历史数据趋势页。
-  static Future<HealthApiResult<VitalsPageData>> fetchVitals(
-    String metric, {
+  // ------------------------------------------- 接口4-1 当前体重 + 周环比
+  /// `GET /app/health/vitals/weight/current`，无体重记录时 data=null。
+  static Future<HealthApiResult<VitalDetail>> fetchWeightCurrent({
+    int? petId,
+  }) async {
+    final params = <String, dynamic>{};
+    if (petId != null && petId > 0) params['petId'] = petId;
+    final res = await ApiClient.instance.get(
+      '/app/health/vitals/weight/current',
+      queryParams: params.isEmpty ? null : params,
+    );
+    debugPrint(
+      '[Health] /app/health/vitals/weight/current params=$params '
+      'isSuccess=${res.isSuccess} msg=${res.message}',
+    );
+    if (!res.isSuccess) return HealthApiResult.fail(res.message);
+    final raw = res.data;
+    if (raw is! Map || raw.isEmpty) return HealthApiResult.ok(null);
+    return HealthApiResult.ok(
+      VitalDetail.fromJson(Map<String, dynamic>.from(raw)),
+    );
+  }
+
+  // ------------------------------------------- 接口4-2 体重历史折线图
+  /// `GET /app/health/vitals/weight/chart`。
+  static Future<HealthApiResult<VitalsChart>> fetchWeightChart({
     int? petId,
     String range = '7d',
     String? granularity,
@@ -41,28 +93,90 @@ class HealthApi {
       params['granularity'] = granularity;
     }
     final res = await ApiClient.instance.get(
-      '/app/health/vitals/$metric',
+      '/app/health/vitals/weight/chart',
       queryParams: params,
     );
     debugPrint(
-      '[Health] /app/health/vitals/$metric params=$params '
+      '[Health] /app/health/vitals/weight/chart params=$params '
       'isSuccess=${res.isSuccess} msg=${res.message}',
     );
-    if (!res.isSuccess) {
-      return HealthApiResult.fail(res.message);
-    }
-    return HealthApiResult.ok(VitalsPageData.fromJson(res.asMap));
+    if (!res.isSuccess) return HealthApiResult.fail(res.message);
+    return HealthApiResult.ok(VitalsChart.fromJson(res.asMap));
   }
 
-  // ---------------------------------------------------------------- HLT-03
-  /// 手动体征记录。
+  // ------------------------------------------- 接口4-3 体重变化记录列表
+  /// `GET /app/health/vitals/weight/records`。
+  static Future<HealthApiResult<PagedResult<VitalRecord>>> fetchWeightRecords({
+    int? petId,
+    int pageNum = 1,
+    int pageSize = 20,
+  }) async {
+    final params = <String, dynamic>{'pageNum': pageNum, 'pageSize': pageSize};
+    if (petId != null && petId > 0) params['petId'] = petId;
+    final res = await ApiClient.instance.get(
+      '/app/health/vitals/weight/records',
+      queryParams: params,
+    );
+    debugPrint(
+      '[Health] /app/health/vitals/weight/records params=$params '
+      'isSuccess=${res.isSuccess} msg=${res.message}',
+    );
+    if (!res.isSuccess) return HealthApiResult.fail(res.message);
+    return HealthApiResult.ok(PagedResult.fromJson(
+      res.data,
+      VitalRecord.fromJson,
+    ));
+  }
+
+  /// 体征趋势页统一入口：目前 life 仅提供体重，由 4-1/4-2/4-3 组合；
+  /// 其余指标（睡眠/如厕/进食/运动）暂不下发，返回空页按空态降级。
+  static Future<HealthApiResult<VitalsPageData>> fetchVitals(
+    String metric, {
+    int? petId,
+    String range = '7d',
+    String? granularity,
+  }) async {
+    if (metric.toUpperCase() != 'WEIGHT') {
+      return HealthApiResult.ok(VitalsPageData(metric: metric));
+    }
+    final results = await Future.wait<Object?>([
+      fetchWeightCurrent(petId: petId),
+      fetchWeightChart(petId: petId, range: range, granularity: granularity),
+      fetchWeightRecords(petId: petId),
+    ]);
+    final current = results[0] as HealthApiResult<VitalDetail>;
+    final chart = results[1] as HealthApiResult<VitalsChart>;
+    final records = results[2] as HealthApiResult<PagedResult<VitalRecord>>;
+    return HealthApiResult.ok(VitalsPageData(
+      metric: 'WEIGHT',
+      unit: 'kg',
+      points: chart.isSuccess ? (chart.data?.points ?? const []) : const [],
+      highlightValue: chart.isSuccess ? chart.data?.highlightValue : null,
+      highlightLabel:
+          chart.isSuccess ? (chart.data?.highlightLabel ?? '') : '',
+      detail: current.isSuccess
+          ? (current.data ?? const VitalDetail())
+          : const VitalDetail(),
+      records: records.isSuccess
+          ? (records.data?.rows ?? const [])
+          : const [],
+      recordTotal: records.isSuccess ? (records.data?.total ?? 0) : 0,
+      // 体重仅支持手动录入
+      manualRecordEnabled: true,
+    ));
+  }
+
+  // ------------------------------------------- 接口4-4 手动记录体重
+  /// `POST /app/health/vitals/{metric}/record`，当前仅支持 WEIGHT。
   static Future<HealthApiResult<VitalRecord>> createVitalRecord(
     String metric, {
     required double value,
     String? occurredAt,
     String? remark,
+    int? petId,
   }) async {
     final body = <String, dynamic>{'value': value};
+    if (petId != null && petId > 0) body['petId'] = petId;
     if (occurredAt != null && occurredAt.isNotEmpty) {
       body['occurredAt'] = occurredAt;
     }
@@ -81,8 +195,57 @@ class HealthApi {
     ));
   }
 
-  // ---------------------------------------------------------------- HLT-04
-  /// 今日 6 指标卡。
+  // ------------------------------------------- 接口4-5 修改体重记录
+  /// `PUT /app/health/vitals/weight/records/{recordId}`（带 version 乐观锁）。
+  static Future<HealthApiResult<VitalRecord>> updateVitalRecord(
+    String recordId, {
+    required int version,
+    double? value,
+    String? occurredAt,
+    int? petId,
+  }) async {
+    final body = <String, dynamic>{'version': version};
+    if (value != null) body['value'] = value;
+    if (occurredAt != null && occurredAt.isNotEmpty) {
+      body['occurredAt'] = occurredAt;
+    }
+    if (petId != null && petId > 0) body['petId'] = petId;
+    final res = await ApiClient.instance.put(
+      '/app/health/vitals/weight/records/$recordId',
+      body: body,
+    );
+    debugPrint(
+      '[Health] PUT /app/health/vitals/weight/records/$recordId body=$body '
+      'isSuccess=${res.isSuccess} msg=${res.message}',
+    );
+    if (!res.isSuccess) return HealthApiResult.fail(res.message);
+    return HealthApiResult.ok(VitalRecord.fromJson(res.asMap));
+  }
+
+  // ------------------------------------------- 接口4-6 删除体重记录
+  /// `DELETE /app/health/vitals/weight/records/{recordId}?version=`。
+  static Future<HealthApiResult<void>> deleteVitalRecord(
+    String recordId, {
+    required int version,
+    int? petId,
+  }) async {
+    final params = <String, dynamic>{'version': version};
+    if (petId != null && petId > 0) params['petId'] = petId;
+    final res = await ApiClient.instance.delete(
+      '/app/health/vitals/weight/records/$recordId',
+      queryParams: params,
+    );
+    debugPrint(
+      '[Health] DELETE /app/health/vitals/weight/records/$recordId '
+      'params=$params isSuccess=${res.isSuccess} msg=${res.message}',
+    );
+    return res.isSuccess
+        ? HealthApiResult.ok(null)
+        : HealthApiResult.fail(res.message);
+  }
+
+  // ---------------------------------------------------------------- 接口5
+  /// 今日状态 `GET /app/health/today`，返回 MetricValueVo[]。
   static Future<HealthApiResult<List<LatestMetric>>> fetchTodayMetrics({
     int? petId,
   }) async {
@@ -97,17 +260,10 @@ class HealthApi {
       'isSuccess=${res.isSuccess} msg=${res.message}',
     );
     if (!res.isSuccess) return HealthApiResult.fail(res.message);
-    final raw = res.data;
-    final list = raw is List
-        ? raw
-            .whereType<Map>()
-            .map((e) => LatestMetric.fromJson(Map<String, dynamic>.from(e)))
-            .toList()
-        : const <LatestMetric>[];
-    return HealthApiResult.ok(list);
+    return HealthApiResult.ok(_listOf(res.data, LatestMetric.fromJson));
   }
 
-  // ---------------------------------------------------------------- HLT-05
+  // --------------------------------------------------------------- 接口6-1
   /// 近期异常列表（分页）。
   static Future<HealthApiResult<PagedResult<HealthAnomaly>>> fetchAnomalies({
     int? petId,
@@ -136,12 +292,18 @@ class HealthApi {
     ));
   }
 
-  // ---------------------------------------------------------------- HLT-06
+  // --------------------------------------------------------------- 接口6-2
   /// 异常详情。
   static Future<HealthApiResult<HealthAnomaly>> fetchAnomalyDetail(
-    int anomalyId,
-  ) async {
-    final res = await ApiClient.instance.get('/app/health/anomalies/$anomalyId');
+    int anomalyId, {
+    int? petId,
+  }) async {
+    final params = <String, dynamic>{};
+    if (petId != null && petId > 0) params['petId'] = petId;
+    final res = await ApiClient.instance.get(
+      '/app/health/anomalies/$anomalyId',
+      queryParams: params.isEmpty ? null : params,
+    );
     debugPrint(
       '[Health] /app/health/anomalies/$anomalyId '
       'isSuccess=${res.isSuccess} msg=${res.message}',
@@ -150,24 +312,34 @@ class HealthApi {
     return HealthApiResult.ok(HealthAnomaly.fromJson(res.asMap));
   }
 
-  // ---------------------------------------------------------------- HLT-07
-  /// 标记异常已处理（幂等，无 body）。
-  static Future<HealthApiResult<HealthAnomaly>> handleAnomaly(
-    int anomalyId,
-  ) async {
+  // --------------------------------------------------------------- 接口6-3
+  /// 忽略异常（兼容别名 /handle，仅待处理可忽略）。
+  static Future<HealthApiResult<HealthAnomaly>> ignoreAnomaly(
+    int anomalyId, {
+    int? petId,
+  }) async {
+    final params = <String, dynamic>{};
+    if (petId != null && petId > 0) params['petId'] = petId;
     final res = await ApiClient.instance.post(
-      '/app/health/anomalies/$anomalyId/handle',
+      _withQuery('/app/health/anomalies/$anomalyId/ignore', params),
     );
     debugPrint(
-      '[Health] POST /app/health/anomalies/$anomalyId/handle '
+      '[Health] POST /app/health/anomalies/$anomalyId/ignore '
       'isSuccess=${res.isSuccess} msg=${res.message}',
     );
     if (!res.isSuccess) return HealthApiResult.fail(res.message);
     return HealthApiResult.ok(HealthAnomaly.fromJson(res.asMap));
   }
 
-  // ---------------------------------------------------------------- HLT-14
-  /// 健康报告列表（分页）。
+  /// 兼容旧方法名。
+  static Future<HealthApiResult<HealthAnomaly>> handleAnomaly(
+    int anomalyId, {
+    int? petId,
+  }) =>
+      ignoreAnomaly(anomalyId, petId: petId);
+
+  // ---------------------------------------------------------------- 接口3
+  /// 智能报告列表（分页）。
   static Future<HealthApiResult<PagedResult<HealthReport>>> fetchReports({
     int? petId,
     String? type,
@@ -192,12 +364,18 @@ class HealthApi {
     ));
   }
 
-  // ---------------------------------------------------------------- HLT-15
+  // ---------------------------------------------------------------- 接口2
   /// 健康报告详情。
   static Future<HealthApiResult<HealthReportDetail>> fetchReportDetail(
-    int reportId,
-  ) async {
-    final res = await ApiClient.instance.get('/app/health/reports/$reportId');
+    int reportId, {
+    int? petId,
+  }) async {
+    final params = <String, dynamic>{};
+    if (petId != null && petId > 0) params['petId'] = petId;
+    final res = await ApiClient.instance.get(
+      '/app/health/reports/$reportId',
+      queryParams: params.isEmpty ? null : params,
+    );
     debugPrint(
       '[Health] /app/health/reports/$reportId '
       'isSuccess=${res.isSuccess} msg=${res.message}',
@@ -206,7 +384,7 @@ class HealthApi {
     return HealthApiResult.ok(HealthReportDetail.fromJson(res.asMap));
   }
 
-  // ------------------------------------------------- HLT-08 ~ HLT-13 / 16
+  // --------------------------------------------- HLT-08 ~ HLT-13 / 16 护理
   /// 护理提醒列表（分页）。
   static Future<HealthApiResult<PagedResult<CareReminder>>> fetchCareReminders({
     int? petId,
@@ -234,7 +412,7 @@ class HealthApi {
     ));
   }
 
-  /// 创建护理提醒。
+  /// HLT-09 创建护理提醒。
   static Future<HealthApiResult<CareReminder>> createCareReminder(
     Map<String, dynamic> body,
   ) async {
@@ -247,7 +425,7 @@ class HealthApi {
     return HealthApiResult.ok(CareReminder.fromJson(res.asMap));
   }
 
-  /// 编辑护理提醒。
+  /// HLT-10 编辑护理提醒（body 需回传 version）。
   static Future<HealthApiResult<CareReminder>> updateCareReminder(
     int reminderId,
     Map<String, dynamic> body,
@@ -264,13 +442,17 @@ class HealthApi {
     return HealthApiResult.ok(CareReminder.fromJson(res.asMap));
   }
 
-  /// 删除护理提醒（软删）。
-  static Future<HealthApiResult<void>> deleteCareReminder(int reminderId) async {
+  /// HLT-11 取消护理提醒（Query 带 version）。
+  static Future<HealthApiResult<void>> deleteCareReminder(
+    int reminderId, {
+    required int version,
+  }) async {
     final res = await ApiClient.instance.delete(
       '/app/care/reminders/$reminderId',
+      queryParams: {'version': version},
     );
     debugPrint(
-      '[Health] DELETE /app/care/reminders/$reminderId '
+      '[Health] DELETE /app/care/reminders/$reminderId?version=$version '
       'isSuccess=${res.isSuccess} msg=${res.message}',
     );
     return res.isSuccess
@@ -278,23 +460,31 @@ class HealthApi {
         : HealthApiResult.fail(res.message);
   }
 
-  /// 提醒打卡完成（生成护理记录 + 周期自动续期）。
-  static Future<HealthApiResult<void>> completeCareReminder(
-    int reminderId,
-  ) async {
+  /// HLT-12 提醒打卡完成（Query 带 version，可指定 time / nextDate 另建下次待办）。
+  static Future<HealthApiResult<CareReminder>> completeCareReminder(
+    int reminderId, {
+    required int version,
+    String? time,
+    String? nextDate,
+  }) async {
+    final params = <String, dynamic>{'version': version};
+    if (time != null && time.isNotEmpty) params['time'] = time;
+    if (nextDate != null && nextDate.isNotEmpty) params['nextDate'] = nextDate;
     final res = await ApiClient.instance.post(
-      '/app/care/reminders/$reminderId/complete',
+      _withQuery('/app/care/reminders/$reminderId/complete', params),
     );
     debugPrint(
-      '[Health] POST /app/care/reminders/$reminderId/complete '
+      '[Health] POST /app/care/reminders/$reminderId/complete params=$params '
       'isSuccess=${res.isSuccess} msg=${res.message}',
     );
-    return res.isSuccess
-        ? HealthApiResult.ok(null)
-        : HealthApiResult.fail(res.message);
+    if (!res.isSuccess) return HealthApiResult.fail(res.message);
+    final raw = res.data;
+    return HealthApiResult.ok(raw is Map && raw.isNotEmpty
+        ? CareReminder.fromJson(Map<String, dynamic>.from(raw))
+        : null);
   }
 
-  /// 护理记录列表（分页）。
+  /// HLT-13 护理记录列表（分页）。
   static Future<HealthApiResult<PagedResult<CareRecord>>> fetchCareRecords({
     int? petId,
     String? careType,
@@ -319,7 +509,7 @@ class HealthApi {
     ));
   }
 
-  /// 手动添加护理记录。
+  /// HLT-16 手动添加护理记录。
   static Future<HealthApiResult<CareRecord>> createCareRecord(
     Map<String, dynamic> body,
   ) async {
@@ -331,6 +521,25 @@ class HealthApi {
     if (!res.isSuccess) return HealthApiResult.fail(res.message);
     return HealthApiResult.ok(CareRecord.fromJson(res.asMap));
   }
+}
+
+/// 健康 Tab 首屏聚合数据（4 接口组合，各块独立判空）。
+class HomeHealthData {
+  const HomeHealthData({
+    this.weekly,
+    this.todayMetrics = const [],
+    this.anomalies = const [],
+    this.anomalyTotal = 0,
+    this.careReminders = const [],
+    this.careTotal = 0,
+  });
+
+  final WeeklyReport? weekly;
+  final List<LatestMetric> todayMetrics;
+  final List<HealthAnomaly> anomalies;
+  final int anomalyTotal;
+  final List<CareReminder> careReminders;
+  final int careTotal;
 }
 
 /// 通用健康接口结果。
@@ -395,30 +604,6 @@ class PagedResult<T> {
   }
 }
 
-class HealthOverviewResult {
-  HealthOverviewResult._({
-    required this.isSuccess,
-    required this.message,
-    this.overview,
-  });
-
-  final bool isSuccess;
-  final String message;
-  final HealthOverview? overview;
-
-  factory HealthOverviewResult.ok(HealthOverview overview) =>
-      HealthOverviewResult._(
-        isSuccess: true,
-        message: '成功',
-        overview: overview,
-      );
-
-  factory HealthOverviewResult.fail([String? msg]) => HealthOverviewResult._(
-    isSuccess: false,
-    message: msg ?? '健康概览加载失败',
-  );
-}
-
 /// `data` 下的通用标签：`{code, text}`。
 class HealthTag {
   const HealthTag({this.code = '', this.text = ''});
@@ -436,6 +621,16 @@ class HealthTag {
     if (json is String) return HealthTag(text: json);
     return const HealthTag();
   }
+}
+
+/// 把查询参数拼接到路径上（供不支持 queryParams 的 POST 使用）。
+String _withQuery(String path, Map<String, dynamic> params) {
+  if (params.isEmpty) return path;
+  final pairs = params.entries.map(
+    (e) => '${Uri.encodeQueryComponent(e.key)}='
+        '${Uri.encodeQueryComponent(e.value.toString())}',
+  );
+  return '$path?${pairs.join('&')}';
 }
 
 List<T> _listOf<T>(dynamic raw, T Function(Map<String, dynamic>) fromJson) {
@@ -476,77 +671,45 @@ String _stringOf(Map<String, dynamic> json, List<String> keys) {
   return '';
 }
 
-// ---------------------------------------------------------------- HLT-01 模型
+// ------------------------------------------------ 接口1 本周健康 WeeklyReportVo
 
-/// 健康概览整体数据。
-class HealthOverview {
-  const HealthOverview({
-    this.weekly,
-    this.weekRange,
-    this.latestMetrics = const [],
-    this.baselines = const [],
-    this.anomalies = const HealthAnomalies(),
-    this.reminders = const HealthReminders(),
-  });
-
-  final WeeklyOverview? weekly;
-  final WeekRange? weekRange;
-  final List<LatestMetric> latestMetrics;
-  final List<HealthBaseline> baselines;
-  final HealthAnomalies anomalies;
-  final HealthReminders reminders;
-
-  /// 按指标 code 取基准范围（WATER / FOOD / EXERCISE / WEIGHT ...）。
-  HealthBaseline? baselineOf(String metric) {
-    for (final b in baselines) {
-      if (b.metric == metric) return b;
-    }
-    return null;
-  }
-
-  factory HealthOverview.fromJson(Map<String, dynamic> json) {
-    final weeklyRaw = json['weekly'];
-    final rangeRaw = json['weekRange'];
-    return HealthOverview(
-      weekly: weeklyRaw is Map
-          ? WeeklyOverview.fromJson(Map<String, dynamic>.from(weeklyRaw))
-          : null,
-      weekRange: rangeRaw is Map
-          ? WeekRange.fromJson(Map<String, dynamic>.from(rangeRaw))
-          : null,
-      latestMetrics: _listOf(json['latestMetrics'], LatestMetric.fromJson),
-      baselines: _listOf(json['baselines'], HealthBaseline.fromJson),
-      anomalies: HealthAnomalies.fromJson(json['anomalies']),
-      reminders: HealthReminders.fromJson(json['reminders']),
-    );
-  }
-}
-
-/// 本周概览：`weekly`。
-class WeeklyOverview {
-  const WeeklyOverview({
+/// 本周健康（最新一份周报）`WeeklyReportVo`。
+class WeeklyReport {
+  const WeeklyReport({
     this.summary = '',
+    this.title = '',
+    this.weekRange = const WeekRange(),
+    this.advice = '',
     this.statusTag = const HealthTag(),
     this.highlights = const [],
-    this.reportId,
+    this.reportId = 0,
   });
 
   final String summary;
+  final String title;
+  final WeekRange weekRange;
+  final String advice;
   final HealthTag statusTag;
   final List<WeeklyHighlight> highlights;
-  final String? reportId;
+  final int reportId;
 
-  factory WeeklyOverview.fromJson(Map<String, dynamic> json) {
-    return WeeklyOverview(
+  factory WeeklyReport.fromJson(Map<String, dynamic> json) {
+    final range = json['weekRange'];
+    return WeeklyReport(
       summary: json['summary']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      weekRange: range is Map
+          ? WeekRange.fromJson(Map<String, dynamic>.from(range))
+          : const WeekRange(),
+      advice: json['advice']?.toString() ?? '',
       statusTag: HealthTag.fromJson(json['statusTag']),
       highlights: _listOf(json['highlights'], WeeklyHighlight.fromJson),
-      reportId: json['reportId']?.toString(),
+      reportId: _intOf(json['reportId']),
     );
   }
 }
 
-/// 本周要点：`{level, text}`，level 如 GOOD / INFO / WARN。
+/// 本周要点：`{level, text}`，level 如 GOOD / WARN。
 class WeeklyHighlight {
   const WeeklyHighlight({this.level = '', this.text = ''});
 
@@ -576,7 +739,7 @@ class WeekRange {
   }
 }
 
-/// 六指标读数：`MetricValueVo`。
+/// 指标通用读数：`MetricValueVo`。
 class LatestMetric {
   const LatestMetric({
     this.metric = '',
@@ -612,7 +775,7 @@ class LatestMetric {
   }
 }
 
-/// 指标基准范围：`baselines[]`。
+/// 指标基准范围：`MetricBaselineVo`（life 当前恒为 null，保留兼容）。
 class HealthBaseline {
   const HealthBaseline({
     this.metric = '',
@@ -636,44 +799,44 @@ class HealthBaseline {
   }
 }
 
-/// 近期异常：`anomalies {count, list}`。
-class HealthAnomalies {
-  const HealthAnomalies({this.count = 0, this.list = const []});
-
-  final int count;
-  final List<HealthAnomaly> list;
-
-  factory HealthAnomalies.fromJson(dynamic json) {
-    if (json is! Map) return const HealthAnomalies();
-    final map = Map<String, dynamic>.from(json);
-    final list = _listOf(map['list'], HealthAnomaly.fromJson);
-    return HealthAnomalies(
-      count: map['count'] == null ? list.length : _intOf(map['count']),
-      list: list,
-    );
-  }
-}
-
 /// 单条异常：`AnomalyVo`。
 class HealthAnomaly {
   const HealthAnomaly({
     this.anomalyId = '',
+    this.type = '',
+    this.status = '',
     this.title = '',
+    this.statusTag = const HealthTag(),
     this.description = '',
     this.occurredDate = '',
-    this.statusTag = const HealthTag(),
-    this.type = '',
+    this.startDate,
+    this.endDate,
+    this.value,
+    this.baseline,
+    this.change,
+    this.createdAt,
+    this.ignoredAt,
+    this.ignoredBy,
     this.petId,
     this.deviceId,
     this.relatedActionId,
   });
 
   final String anomalyId;
+  final String type;
+  final String status;
   final String title;
+  final HealthTag statusTag;
   final String description;
   final String occurredDate;
-  final HealthTag statusTag;
-  final String type;
+  final String? startDate;
+  final String? endDate;
+  final double? value;
+  final double? baseline;
+  final double? change;
+  final String? createdAt;
+  final String? ignoredAt;
+  final String? ignoredBy;
   final int? petId;
   final String? deviceId;
   final String? relatedActionId;
@@ -683,11 +846,20 @@ class HealthAnomaly {
   factory HealthAnomaly.fromJson(Map<String, dynamic> json) {
     return HealthAnomaly(
       anomalyId: json['anomalyId']?.toString() ?? '',
+      type: json['type']?.toString() ?? '',
+      status: json['status']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
+      statusTag: HealthTag.fromJson(json['statusTag']),
       description: json['description']?.toString() ?? '',
       occurredDate: json['occurredDate']?.toString() ?? '',
-      statusTag: HealthTag.fromJson(json['statusTag']),
-      type: json['type']?.toString() ?? '',
+      startDate: json['startDate']?.toString(),
+      endDate: json['endDate']?.toString(),
+      value: _doubleOf(json['value']),
+      baseline: _doubleOf(json['baseline']),
+      change: _doubleOf(json['change']),
+      createdAt: json['createdAt']?.toString(),
+      ignoredAt: json['ignoredAt']?.toString(),
+      ignoredBy: json['ignoredBy']?.toString(),
       petId: _intOrNull(json['petId']),
       deviceId: json['deviceId']?.toString(),
       relatedActionId: json['relatedActionId']?.toString(),
@@ -695,34 +867,11 @@ class HealthAnomaly {
   }
 }
 
-/// 护理提醒：`reminders {count, list, moreCount}`。
-class HealthReminders {
-  const HealthReminders({
-    this.count = 0,
-    this.moreCount = 0,
-    this.list = const [],
-  });
-
-  final int count;
-  final int moreCount;
-  final List<HealthReminder> list;
-
-  factory HealthReminders.fromJson(dynamic json) {
-    if (json is! Map) return const HealthReminders();
-    final map = Map<String, dynamic>.from(json);
-    final list = _listOf(map['list'], HealthReminder.fromJson);
-    final count = map['count'] == null ? list.length : _intOf(map['count']);
-    final moreCount = map['moreCount'] == null
-        ? (count - list.length).clamp(0, count)
-        : _intOf(map['moreCount']);
-    return HealthReminders(count: count, moreCount: moreCount, list: list);
-  }
-}
-
-/// 护理提醒条目：`CareReminderVo`（/care/reminders 列表也复用）。
+/// 护理提醒条目：`CareReminderVo`（/care/reminders 列表元素）。
 class HealthReminder {
   const HealthReminder({
     this.reminderId = '',
+    this.version = 0,
     this.title = '',
     this.careType = '',
     this.category = '',
@@ -733,6 +882,7 @@ class HealthReminder {
   });
 
   final String reminderId;
+  final int version;
   final String title;
   final String careType;
   final String category;
@@ -747,6 +897,7 @@ class HealthReminder {
     final rule = json['repeatRule'];
     return HealthReminder(
       reminderId: json['reminderId']?.toString() ?? '',
+      version: _intOf(json['version']),
       title: json['title']?.toString() ?? '',
       careType: json['careType']?.toString() ?? '',
       category: json['category']?.toString() ?? '',
@@ -760,7 +911,7 @@ class HealthReminder {
   }
 }
 
-/// 护理提醒重复规则。
+/// 护理提醒重复规则（life 当前恒为 null 占位）。
 class ReminderRepeatRule {
   const ReminderRepeatRule({this.enabled = false, this.intervalDays});
 
@@ -775,13 +926,36 @@ class ReminderRepeatRule {
   }
 }
 
-// ---------------------------------------------------------------- HLT-02/03 模型
+// ----------------------------------------------- 接口4-1/4-2/4-3 体重模型
 
-/// 体征/历史数据趋势页数据：`VitalsPageVo`。
+/// 体重折线图响应：`VitalsChartVo`。
+class VitalsChart {
+  const VitalsChart({
+    this.points = const [],
+    this.highlightValue,
+    this.highlightLabel = '',
+  });
+
+  final List<VitalPoint> points;
+  final double? highlightValue;
+  final String highlightLabel;
+
+  factory VitalsChart.fromJson(Map<String, dynamic> json) {
+    final highlight = json['highlight'];
+    return VitalsChart(
+      points: _listOf(json['points'], VitalPoint.fromJson),
+      highlightValue: highlight is Map ? _doubleOf(highlight['value']) : null,
+      highlightLabel:
+          highlight is Map ? (highlight['label']?.toString() ?? '') : '',
+    );
+  }
+}
+
+/// 体征趋势页聚合数据（由体重 3 接口组装）。
 class VitalsPageData {
   const VitalsPageData({
     this.metric = '',
-    this.unit = '',
+    this.unit = 'kg',
     this.points = const [],
     this.highlightValue,
     this.highlightLabel = '',
@@ -800,29 +974,6 @@ class VitalsPageData {
   final List<VitalRecord> records;
   final int recordTotal;
   final bool manualRecordEnabled;
-
-  factory VitalsPageData.fromJson(Map<String, dynamic> json) {
-    final chart = json['chart'];
-    final chartMap = chart is Map ? Map<String, dynamic>.from(chart) : null;
-    final highlight = chartMap?['highlight'];
-    final detail = json['detail'];
-    final recordsRaw = json['records'];
-    final paged = PagedResult.fromJson(recordsRaw, VitalRecord.fromJson);
-    return VitalsPageData(
-      metric: json['metric']?.toString() ?? '',
-      unit: json['unit']?.toString() ?? '',
-      points: _listOf(chartMap?['points'], VitalPoint.fromJson),
-      highlightValue: highlight is Map ? _doubleOf(highlight['value']) : null,
-      highlightLabel:
-          highlight is Map ? (highlight['label']?.toString() ?? '') : '',
-      detail: detail is Map
-          ? VitalDetail.fromJson(Map<String, dynamic>.from(detail))
-          : const VitalDetail(),
-      records: paged.rows,
-      recordTotal: paged.total,
-      manualRecordEnabled: json['manualRecordEnabled'] == true,
-    );
-  }
 }
 
 class VitalPoint {
@@ -839,65 +990,65 @@ class VitalPoint {
   }
 }
 
-/// 今日值 + 周环比 + 健康范围基线。
+/// 当前体重 + 周环比：`VitalDetailVo`（baseline 恒为 null）。
 class VitalDetail {
   const VitalDetail({
     this.current = 0,
     this.currentText = '',
     this.weekDiff = 0,
     this.weekDiffText = '',
-    this.baselineMin,
-    this.baselineMax,
     this.baselineText = '',
+    this.recordedAt,
   });
 
   final double current;
   final String currentText;
   final double weekDiff;
   final String weekDiffText;
-  final double? baselineMin;
-  final double? baselineMax;
   final String baselineText;
+  final String? recordedAt;
 
   factory VitalDetail.fromJson(Map<String, dynamic> json) {
     final baseline = json['baseline'];
-    final baseMap =
-        baseline is Map ? Map<String, dynamic>.from(baseline) : null;
     return VitalDetail(
       current: _doubleOf(json['current']) ?? 0,
       currentText: json['currentText']?.toString() ?? '',
       weekDiff: _doubleOf(json['weekDiff']) ?? 0,
       weekDiffText: json['weekDiffText']?.toString() ?? '',
-      baselineMin: baseMap == null ? null : _doubleOf(baseMap['min']),
-      baselineMax: baseMap == null ? null : _doubleOf(baseMap['max']),
-      baselineText: baseMap?['text']?.toString() ?? '',
+      baselineText: baseline is Map ? (baseline['text']?.toString() ?? '') : '',
+      recordedAt: json['recordedAt']?.toString(),
     );
   }
 }
 
-/// 体征/历史记录行：`VitalRecordVo`。
+/// 体重记录行：`VitalRecordVo`（带 version 乐观锁）。
 class VitalRecord {
   const VitalRecord({
     this.recordId = '',
+    this.version = 0,
     this.value,
-    this.unit = '',
+    this.unit = 'kg',
     this.statusTag = const HealthTag(),
     this.source = '',
     this.occurredAt = '',
   });
 
   final String recordId;
+  final int version;
   final double? value;
   final String unit;
   final HealthTag statusTag;
   final String source;
   final String occurredAt;
 
+  int get id => int.tryParse(recordId) ?? 0;
+
   factory VitalRecord.fromJson(Map<String, dynamic> json) {
     return VitalRecord(
       recordId: json['recordId']?.toString() ?? '',
+      version: _intOf(json['version']),
       value: _doubleOf(json['value']),
-      unit: json['unit']?.toString() ?? '',
+      unit: json['unit']?.toString() ?? 'kg',
       statusTag: HealthTag.fromJson(json['statusTag']),
       source: json['source']?.toString() ?? '',
       occurredAt: json['occurredAt']?.toString() ?? '',
@@ -905,19 +1056,27 @@ class VitalRecord {
   }
 }
 
-// ---------------------------------------------------------------- HLT-14/15 模型
+// ------------------------------------------------ 接口3 / 接口2 报告模型
 
 /// 健康报告列表项：`HealthReportVo`。
 class HealthReport {
   const HealthReport({
     this.reportId = '',
     this.type = '',
+    this.title = '',
+    this.summary = '',
+    this.start = '',
+    this.end = '',
     this.rangeText = '',
     this.generatedAt = '',
   });
 
   final String reportId;
   final String type;
+  final String title;
+  final String summary;
+  final String start;
+  final String end;
   final String rangeText;
   final String generatedAt;
 
@@ -927,13 +1086,17 @@ class HealthReport {
     return HealthReport(
       reportId: json['reportId']?.toString() ?? '',
       type: json['type']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      summary: json['summary']?.toString() ?? '',
+      start: json['start']?.toString() ?? '',
+      end: json['end']?.toString() ?? '',
       rangeText: json['rangeText']?.toString() ?? '',
       generatedAt: json['generatedAt']?.toString() ?? '',
     );
   }
 }
 
-/// 报告结构化段落：`ReportSectionVo`。
+/// 报告结构化段落：`ReportSectionVo`（data 当前恒为 null）。
 class ReportSection {
   const ReportSection({
     this.key = '',
@@ -945,8 +1108,6 @@ class ReportSection {
   final String key;
   final String title;
   final String content;
-
-  /// 仅 `metrics` 段有值。
   final List<LatestMetric> data;
 
   factory ReportSection.fromJson(Map<String, dynamic> json) {
@@ -964,11 +1125,21 @@ class HealthReportDetail extends HealthReport {
   const HealthReportDetail({
     super.reportId,
     super.type,
+    super.title,
+    super.summary,
+    super.start,
+    super.end,
     super.rangeText,
     super.generatedAt,
+    this.positives = const [],
+    this.concerns = const [],
+    this.advice = '',
     this.sections = const [],
   });
 
+  final List<String> positives;
+  final List<String> concerns;
+  final String advice;
   final List<ReportSection> sections;
 
   factory HealthReportDetail.fromJson(Map<String, dynamic> json) {
@@ -984,8 +1155,19 @@ class HealthReportDetail extends HealthReport {
     return HealthReportDetail(
       reportId: base.reportId,
       type: base.type,
+      title: base.title,
+      summary: base.summary,
+      start: base.start,
+      end: base.end,
       rangeText: base.rangeText,
       generatedAt: base.generatedAt,
+      positives: (json['positives'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      concerns: (json['concerns'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      advice: json['advice']?.toString() ?? '',
       sections: sections,
     );
   }
@@ -993,10 +1175,11 @@ class HealthReportDetail extends HealthReport {
 
 // ---------------------------------------------------------------- Care 模型
 
-/// 护理提醒（/care/reminders 列表项，字段容错解析）。
+/// 护理提醒（/care/reminders 列表项，带 version 乐观锁）。
 class CareReminder extends HealthReminder {
   const CareReminder({
     super.reminderId,
+    super.version,
     super.title,
     super.careType,
     super.category,
@@ -1013,6 +1196,7 @@ class CareReminder extends HealthReminder {
     final base = HealthReminder.fromJson(json);
     return CareReminder(
       reminderId: base.reminderId,
+      version: base.version,
       title: base.title,
       careType: base.careType,
       category: base.category,
@@ -1025,40 +1209,71 @@ class CareReminder extends HealthReminder {
   }
 }
 
-/// 护理记录（/care/records 列表项，字段容错解析）。
+/// 护理记录图片引用：`MediaRefVo`。
+class CareMediaRef {
+  const CareMediaRef({
+    this.fileId,
+    this.mediaType = '',
+    this.url = '',
+    this.thumbUrl = '',
+    this.durationSec,
+  });
+
+  final String? fileId;
+  final String mediaType;
+  final String url;
+  final String thumbUrl;
+  final int? durationSec;
+
+  factory CareMediaRef.fromJson(Map<String, dynamic> json) {
+    return CareMediaRef(
+      fileId: json['fileId']?.toString(),
+      mediaType: json['mediaType']?.toString() ?? '',
+      url: json['url']?.toString() ?? '',
+      thumbUrl: json['thumbUrl']?.toString() ?? '',
+      durationSec: _intOrNull(json['durationSec']),
+    );
+  }
+}
+
+/// 护理记录：`CareRecordVo`（/care/records 列表项 / HLT-16 返回）。
 class CareRecord {
   const CareRecord({
     this.recordId = '',
+    this.version = 0,
     this.title = '',
     this.careType = '',
     this.category = '',
-    this.occurredAt = '',
+    this.doneAt = '',
     this.remark = '',
-    this.statusTag = const HealthTag(),
+    this.images = const [],
     this.source = '',
   });
 
   final String recordId;
+  final int version;
   final String title;
   final String careType;
   final String category;
-  final String occurredAt;
+  final String doneAt;
   final String remark;
-  final HealthTag statusTag;
+  final List<CareMediaRef> images;
   final String source;
+
+  /// 兼容旧 UI 的时间字段读取。
+  String get occurredAt => doneAt;
 
   factory CareRecord.fromJson(Map<String, dynamic> json) {
     return CareRecord(
       recordId: _stringOf(json, ['recordId', 'id']),
+      version: _intOf(json['version']),
       title: _stringOf(json, ['title', 'reminderTitle', 'careTitle', 'name']),
       careType: _stringOf(json, ['careType', 'type']),
       category: _stringOf(json, ['category']),
-      occurredAt: _stringOf(
-        json,
-        ['occurredAt', 'completedAt', 'recordTime', 'createdAt'],
-      ),
+      doneAt: _stringOf(json, ['doneAt', 'occurredAt', 'completedAt',
+        'recordTime', 'createdAt']),
       remark: _stringOf(json, ['remark', 'note', 'content']),
-      statusTag: HealthTag.fromJson(json['statusTag']),
+      images: _listOf(json['images'], CareMediaRef.fromJson),
       source: _stringOf(json, ['source']),
     );
   }

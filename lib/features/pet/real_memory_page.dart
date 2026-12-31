@@ -220,15 +220,6 @@ class _RealMemoryPageState extends State<RealMemoryPage> {
                     color: Colors.white,
                   ),
                 ),
-                // 设计稿右上角是置灰的「…」，功能未定，先只做视觉占位
-                const Positioned(
-                  right: 18,
-                  child: Icon(
-                    Icons.more_horiz,
-                    size: 22,
-                    color: Color(0x99FFFFFF),
-                  ),
-                ),
               ],
             ),
           ),

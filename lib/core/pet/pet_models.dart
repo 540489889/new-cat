@@ -245,6 +245,54 @@ class PetPersonalityTag {
   }
 }
 
+/// 宠物数字分身形象（来自 GET /app/pet/queryAvatar/{petId}）。
+///
+/// 仅当数字分身 status=ready 时 data 有值；`action` / `mediaUrl` 两个旧单动作
+/// 字段恒为 null，前端以 `videos` 为准（可能为空或少于 5 个动作）。
+class PetUserShow {
+  final int petId;
+  final String imgUrl;
+  final List<PetUserShowVideo> videos;
+
+  const PetUserShow({
+    required this.petId,
+    required this.imgUrl,
+    this.videos = const [],
+  });
+
+  factory PetUserShow.fromJson(Map<String, dynamic> json) {
+    final rawVideos = json['videos'];
+    final videos = rawVideos is List
+        ? rawVideos
+            .whereType<Map>()
+            .map((e) => PetUserShowVideo.fromJson(Map<String, dynamic>.from(e)))
+            .where((v) => v.action.isNotEmpty && v.mediaUrl.isNotEmpty)
+            .toList()
+        : <PetUserShowVideo>[];
+    final petId = json['petId'];
+    return PetUserShow(
+      petId: petId is num ? petId.toInt() : (int.tryParse('$petId') ?? 0),
+      imgUrl: json['imgUrl']?.toString() ?? '',
+      videos: videos,
+    );
+  }
+}
+
+/// 单个可播放动作及视频地址。
+class PetUserShowVideo {
+  final String action;
+  final String mediaUrl;
+
+  const PetUserShowVideo({required this.action, required this.mediaUrl});
+
+  factory PetUserShowVideo.fromJson(Map<String, dynamic> json) {
+    return PetUserShowVideo(
+      action: json['action']?.toString() ?? '',
+      mediaUrl: json['mediaUrl']?.toString() ?? '',
+    );
+  }
+}
+
 /// 宠物展示信息（来自 /app/pet/show/{id}）。
 class PetShow {
   final String? mediaUrl; // 顶部视频地址

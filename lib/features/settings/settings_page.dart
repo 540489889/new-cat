@@ -884,36 +884,34 @@ class _DeviceRow extends StatelessWidget {
     }
   }
 
-  /// 电量图标按百分比分档，低电量用告警图标
-  static IconData _batteryIcon(int pct) {
-    if (pct <= 10) return Icons.battery_alert;
-    if (pct <= 25) return Icons.battery_2_bar;
-    if (pct <= 50) return Icons.battery_4_bar;
-    if (pct <= 75) return Icons.battery_6_bar;
-    return Icons.battery_full;
-  }
-
-  /// 小图标 + 数值的紧凑指标
-  static Widget _metric(IconData icon, String text, {Color? color}) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: color ?? SettingsPage._sub),
-          const SizedBox(width: 3),
-          Text(
-            text,
-            style: TextStyle(fontSize: 11, color: color ?? SettingsPage._sub),
-          ),
-        ],
-      );
-
-  /// 次要信息：只展示电量图标 + 数值，SN 或房间作为兜底
+  /// 次要信息：只展示电量图标（m-d7.png）+ 数值，SN 或房间作为兜底
   Widget _subInfoRow() {
     final battery = status?.battery;
     if (battery != null) {
-      return _metric(
-        _batteryIcon(battery),
-        '$battery%',
-        color: battery <= 20 ? SettingsPage._warnInk : null,
+      final low = battery <= 20;
+      final ink = low ? SettingsPage._warnInk : SettingsPage._sub;
+      final icon = Image.asset(
+        'assets/images/icon/m-d7.png',
+        width: 16,
+        height: 13,
+        fit: BoxFit.contain,
+      );
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          low
+              ? ColorFiltered(
+                  colorFilter:
+                      ColorFilter.mode(ink, BlendMode.srcIn),
+                  child: icon,
+                )
+              : icon,
+          const SizedBox(width: 3),
+          Text(
+            '$battery%',
+            style: TextStyle(fontSize: 11, color: ink),
+          ),
+        ],
       );
     }
     final fallbackText = device.sn?.isNotEmpty == true
@@ -1018,20 +1016,6 @@ class _DeviceRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            // 设备类型浅绿胶囊（对齐设计稿右侧标签）
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE1EFE2),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(info.label,
-                  style: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF5E8C60))),
-            ),
-            const SizedBox(width: 2),
             const Icon(Icons.chevron_right,
                 size: 16, color: SettingsPage._sub),
           ],

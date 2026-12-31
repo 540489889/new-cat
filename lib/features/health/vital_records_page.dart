@@ -3,14 +3,17 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/health/health_api.dart';
 import '../../core/pet/pet_state.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/empty_view.dart';
 import 'health_common.dart';
 
-/// 体征/历史数据趋势页（P17-P19 体征三页 / P24-P26 历史数据三页共用）。
+/// 体征/历史数据趋势页（P17 体重页 / P24-P26 历史数据页共用）。
 ///
-/// 接口：
-/// - HLT-02 `GET /app/health/vitals/{metric}`
-/// - HLT-03 `POST /app/health/vitals/{metric}/record`
+/// 体重接口（其余指标 life 暂不下发，按空态降级）：
+/// - 4-1/4-2/4-3 `GET /app/health/vitals/weight/{current,chart,records}`
+/// - 4-4 `POST /app/health/vitals/{metric}/record`
+/// - 4-5 `PUT /app/health/vitals/weight/records/{recordId}`（带 version）
+/// - 4-6 `DELETE /app/health/vitals/weight/records/{recordId}?version=`
 class VitalRecordsPage extends StatefulWidget {
   const VitalRecordsPage({
     super.key,
@@ -169,6 +172,95 @@ class _VitalRecordsPageState extends State<VitalRecordsPage> {
     }
   }
 
+  /// 4-5 修改体重记录（数值/时间至少改一项，带 version 乐观锁）。
+  Future<void> _editRecord(VitalRecord r) async {
+    final valueCtrl = TextEditingController(
+      text: r.value == null ? '' : healthFmtNum(r.value!),
+    );
+    final timeCtrl = TextEditingController(text: r.occurredAt);
+    final input = await TDialog.show<Map<String, String>>(
+      context,
+      dialog: TDialog(
+        title: const Text('修改体重记录'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: valueCtrl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: '体重（kg）',
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: timeCtrl,
+              decoration: const InputDecoration(
+                labelText: '记录时间（ISO8601，可留空）',
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          const TDialogAction(child: Text('取消')),
+          TDialogAction(
+            child: const Text('保存'),
+            role: TDialogActionRole.primary,
+            closeOnPressed: false,
+            onPressed: () {
+              final value = double.tryParse(valueCtrl.text.trim());
+              if (value == null || value <= 0) {
+                TToast.showText('请输入有效体重', context: context);
+                return;
+              }
+              final time = timeCtrl.text.trim();
+              if (time == r.occurredAt && value == r.value) {
+                TToast.showText('未做任何修改', context: context);
+                return;
+              }
+              Navigator.of(context, rootNavigator: true).pop({
+                'value': valueCtrl.text.trim(),
+                'occurredAt': time,
+              });
+            },
+          ),
+        ],
+      ),
+    );
+    if (input == null || !mounted) return;
+    final value = double.tryParse(input['value'] ?? '');
+    final time = input['occurredAt'] ?? '';
+    final res = await HealthApi.updateVitalRecord(
+      r.recordId,
+      version: r.version,
+      value: value,
+      occurredAt: time == r.occurredAt ? null : (time.isEmpty ? null : time),
+    );
+    if (!mounted) return;
+    TToast.showText(res.isSuccess ? '已修改' : res.message, context: context);
+    if (res.isSuccess) _load(showLoading: false);
+  }
+
+  /// 4-6 删除体重记录（带 version 乐观锁）。
+  Future<void> _deleteRecord(VitalRecord r) async {
+    final ok = await showConfirmDialog(
+      context,
+      content: '确认删除这条体重记录吗？',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    final res = await HealthApi.deleteVitalRecord(r.recordId, version: r.version);
+    if (!mounted) return;
+    TToast.showText(res.isSuccess ? '已删除' : res.message, context: context);
+    if (res.isSuccess) _load(showLoading: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final topInset = MediaQuery.of(context).padding.top;
@@ -322,6 +414,9 @@ class _VitalRecordsPageState extends State<VitalRecordsPage> {
                                     title: '$title记录',
                                     records: data?.records ?? const [],
                                     fallbackUnit: data?.unit ?? '',
+                                    editable: _metric == 'WEIGHT',
+                                    onEdit: _editRecord,
+                                    onDelete: _deleteRecord,
                                   ),
                                 ],
                               ),
@@ -817,11 +912,17 @@ class _RecordsCard extends StatelessWidget {
     required this.title,
     required this.records,
     required this.fallbackUnit,
+    this.editable = false,
+    this.onEdit,
+    this.onDelete,
   });
 
   final String title;
   final List<VitalRecord> records;
   final String fallbackUnit;
+  final bool editable;
+  final ValueChanged<VitalRecord>? onEdit;
+  final ValueChanged<VitalRecord>? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -899,6 +1000,27 @@ class _RecordsCard extends StatelessWidget {
           if (r.statusTag.text.isNotEmpty) ...[
             const SizedBox(width: 8),
             HealthTagPill(code: r.statusTag.code, text: r.statusTag.text),
+          ],
+          if (editable) ...[
+            const SizedBox(width: 4),
+            if (onEdit != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: const Icon(Icons.edit_outlined, size: 16,
+                    color: Color(0xFF9A99AB)),
+                onPressed: () => onEdit!(r),
+              ),
+            if (onDelete != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: const Icon(Icons.delete_outline, size: 16,
+                    color: Color(0xFF9A99AB)),
+                onPressed: () => onDelete!(r),
+              ),
           ],
         ],
       ),

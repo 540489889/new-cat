@@ -55,8 +55,9 @@ class _HealthPageState extends State<HealthPage> {
   /// 标题栏右侧头像据此淡入，与折叠头联动。
   final ValueNotifier<double> _fold = ValueNotifier<double>(0);
 
-  /// 健康概览接口数据；为 null 时页面展示设计稿占位数据。
-  HealthOverview? _overview;
+  /// 健康首屏聚合数据（weekly/today/anomalies/care/reminders 并行组合）；
+  /// 为 null 时页面展示设计稿占位数据。
+  HomeHealthData? _home;
 
   /// 是否已触发首次加载，以及当前加载对应的宠物 id。
   bool _started = false;
@@ -75,7 +76,9 @@ class _HealthPageState extends State<HealthPage> {
     final delta = px - _lastScrollPx;
     _lastScrollPx = px;
     if (delta == 0) return;
-    if (px <= 8) {
+    final pos = _scrollController.position;
+    // 回到顶部或已滚动到底部时强制显示浮条，避免停留时看不到 AI 入口
+    if (px <= 8 || pos.pixels >= pos.maxScrollExtent - 16) {
       _scrollAccum = 0;
       if (_aiBarHidden) setState(() => _aiBarHidden = false);
       return;
@@ -123,11 +126,9 @@ class _HealthPageState extends State<HealthPage> {
   }
 
   Future<void> _loadOverview(int? petId) async {
-    final res = await HealthApi.fetchOverview(petId: petId);
+    final data = await HealthApi.fetchHomeData(petId: petId);
     if (!mounted) return;
-    if (res.isSuccess && res.overview != null) {
-      setState(() => _overview = res.overview);
-    }
+    setState(() => _home = data);
   }
 
   @override
@@ -190,14 +191,14 @@ class _HealthPageState extends State<HealthPage> {
                     delegate: SliverChildListDelegate([
                       // 注意：这里刻意不用 const —— const 无参实例在热重载时会被
                       // 判定为 identical 而跳过整个子树重建，导致改动不生效
-                      _WeeklyCard(overview: _overview),
+                      _WeeklyCard(home: _home),
                       _EntryGrid(),
-                      _TodayCard(overview: _overview),
+                      _TodayCard(home: _home),
                       _AbnormalCard(
-                        overview: _overview,
+                        home: _home,
                         onRefresh: () => _loadOverview(_loadedPetId),
                       ),
-                      _CareCard(overview: _overview),
+                      _CareCard(home: _home),
                     ]),
                   ),
                 ),
@@ -900,16 +901,16 @@ String _fmtNum(double v) {
 
 /// 本周健康概览卡。
 class _WeeklyCard extends StatelessWidget {
-  const _WeeklyCard({this.overview});
+  const _WeeklyCard({this.home});
 
-  final HealthOverview? overview;
+  final HomeHealthData? home;
 
   @override
   Widget build(BuildContext context) {
     // 概览行开头展示当前宠物昵称（如「超级神虎」）
     final petName = context.watch<PetState>().selectedPet?.nickname ?? '';
-    final weekly = overview?.weekly;
-    final range = overview?.weekRange;
+    final weekly = home?.weekly;
+    final range = weekly?.weekRange;
     final note = (range != null &&
             range.start.isNotEmpty &&
             range.end.isNotEmpty)
@@ -935,7 +936,7 @@ class _WeeklyCard extends StatelessWidget {
             ),
             WeeklyHighlight(level: 'WARN', text: '周三出现一次进食量偏低，次日恢复。'),
           ];
-    final reportId = int.tryParse(weekly?.reportId ?? '') ?? 0;
+    final reportId = weekly?.reportId ?? 0;
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1289,6 +1290,13 @@ _metricStyle(String metric) {
         iconBg: const Color(0xFF82BFA9),
         valueLabel: '最近一次',
       );
+    case 'WEIGHT':
+      return (
+        title: '体重',
+        icon: 'assets/images/icon/m-b2.png',
+        iconBg: const Color(0xFFE8C3D5),
+        valueLabel: '体重',
+      );
     default:
       return (
         title: metric,
@@ -1323,17 +1331,17 @@ _Tag _metricTag(LatestMetric metric, HealthBaseline? baseline) {
 
 /// 今日状态卡：饮水 / 进食 / 运动 三项实时数据。
 class _TodayCard extends StatelessWidget {
-  const _TodayCard({this.overview});
+  const _TodayCard({this.home});
 
-  final HealthOverview? overview;
+  final HomeHealthData? home;
 
   @override
   Widget build(BuildContext context) {
     // 分隔线：1px 逻辑像素，适中不透明度 → 清晰可见的细发丝线（不过粗也不过淡）
     Widget divider() => Container(height: 1, color: const Color(0x66F1EAE4));
-    final metrics = overview?.latestMetrics ?? const <LatestMetric>[];
+    final metrics = home?.todayMetrics ?? const <LatestMetric>[];
     final rows = <Widget>[];
-    if (metrics.isEmpty && overview == null) {
+    if (metrics.isEmpty && home == null) {
       // 接口未返回前先保留设计稿占位行
       rows.addAll([
         const _TodayRow(
@@ -1391,7 +1399,7 @@ class _TodayCard extends StatelessWidget {
             iconBg: style.iconBg,
             title: style.title,
             note: m.sourceText,
-            tag: _metricTag(m, overview?.baselineOf(m.metric)),
+            tag: _metricTag(m, null),
             stats: stats,
           ),
         );
@@ -1536,16 +1544,15 @@ _Tag _anomalyTag(HealthTag status) {
 
 /// 近期异常卡：异常列表 + 底部「问问AI」按钮。
 class _AbnormalCard extends StatelessWidget {
-  const _AbnormalCard({this.overview, this.onRefresh});
+  const _AbnormalCard({this.home, this.onRefresh});
 
-  final HealthOverview? overview;
+  final HomeHealthData? home;
   final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
-    final list = overview?.anomalies.list;
-    final items = list ?? const <HealthAnomaly>[];
-    final useFallback = overview == null;
+    final items = home?.anomalies ?? const <HealthAnomaly>[];
+    final useFallback = home == null;
     final fallback = const <HealthAnomaly>[
       HealthAnomaly(
         anomalyId: '0',
@@ -1757,16 +1764,16 @@ _Tag _careTag(HealthTag status) {
 
 /// 护理提醒卡：疫苗 / 清洁 / 洗护 列表。
 class _CareCard extends StatelessWidget {
-  const _CareCard({this.overview});
+  const _CareCard({this.home});
 
-  final HealthOverview? overview;
+  final HomeHealthData? home;
 
   @override
   Widget build(BuildContext context) {
     // 分隔线：与「今日状态」卡同款的 1px 细发丝线
     Widget divider() => Container(height: 1, color: const Color(0x66F1EAE4));
-    final reminders = overview?.reminders;
-    final useFallback = overview == null;
+    final reminders = home?.careReminders;
+    final useFallback = home == null;
     final display = useFallback
         ? const <HealthReminder>[
             HealthReminder(
@@ -1794,8 +1801,10 @@ class _CareCard extends StatelessWidget {
               statusTag: HealthTag(code: 'EXPIRING', text: '即将过期'),
             ),
           ]
-        : reminders?.list ?? const <HealthReminder>[];
-    final moreCount = useFallback ? 8 : (reminders?.moreCount ?? 0);
+        : reminders ?? const <CareReminder>[];
+    final moreCount = useFallback
+        ? 8
+        : (home != null ? (home!.careTotal - home!.careReminders.length) : 0);
     void openCare() {
       Navigator.of(context).push(
         MaterialPageRoute(

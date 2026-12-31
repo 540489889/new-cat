@@ -170,6 +170,8 @@ class _HealthCarePageState extends State<HealthCarePage> {
       builder: (_) => _ReminderEditorSheet(petId: _petId, initial: r),
     );
     if (body == null || !mounted) return;
+    // HLT-10 编辑提醒需回传 version（乐观锁）
+    body['version'] = r.version;
     final res = await HealthApi.updateCareReminder(r.id, body);
     if (!mounted) return;
     _toast(res.isSuccess ? '已更新护理提醒' : res.message);
@@ -177,7 +179,7 @@ class _HealthCarePageState extends State<HealthCarePage> {
   }
 
   Future<void> _completeReminder(CareReminder r) async {
-    final res = await HealthApi.completeCareReminder(r.id);
+    final res = await HealthApi.completeCareReminder(r.id, version: r.version);
     if (!mounted) return;
     _toast(res.isSuccess ? '已完成打卡' : res.message);
     if (res.isSuccess) {
@@ -194,7 +196,7 @@ class _HealthCarePageState extends State<HealthCarePage> {
       danger: true,
     );
     if (!ok || !mounted) return;
-    final res = await HealthApi.deleteCareReminder(r.id);
+    final res = await HealthApi.deleteCareReminder(r.id, version: r.version);
     if (!mounted) return;
     _toast(res.isSuccess ? '已删除' : res.message);
     if (res.isSuccess) _loadReminders();
@@ -1064,7 +1066,6 @@ class _RecordEditorSheet extends StatefulWidget {
 }
 
 class _RecordEditorSheetState extends State<_RecordEditorSheet> {
-  final _titleCtrl = TextEditingController();
   final _remarkCtrl = TextEditingController();
   final _dateCtrl = TextEditingController(text: _dateOnly(DateTime.now()));
   String _careType = 'VACCINE';
@@ -1072,23 +1073,22 @@ class _RecordEditorSheetState extends State<_RecordEditorSheet> {
 
   @override
   void dispose() {
-    _titleCtrl.dispose();
     _remarkCtrl.dispose();
     _dateCtrl.dispose();
     super.dispose();
   }
 
   void _submit() {
-    final title = _titleCtrl.text.trim();
-    if (title.isEmpty) {
-      setState(() => _error = '请输入记录标题');
+    final recordTime = _dateCtrl.text.trim();
+    if (recordTime.isEmpty) {
+      setState(() => _error = '请输入记录时间');
       return;
     }
+    // HLT-16：careType + recordTime 必填，remark 可空，images 为 fileId 列表（最多 3 张）
     final body = <String, dynamic>{
       if (widget.petId != null && widget.petId! > 0) 'petId': widget.petId,
       'careType': _careType,
-      'title': title,
-      'occurredAt': _dateCtrl.text.trim(),
+      'recordTime': recordTime,
       'remark': _remarkCtrl.text.trim().isEmpty
           ? null
           : _remarkCtrl.text.trim(),
@@ -1117,11 +1117,6 @@ class _RecordEditorSheetState extends State<_RecordEditorSheet> {
                 fontWeight: FontWeight.w700,
                 color: HealthColors.ink,
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _titleCtrl,
-              decoration: const InputDecoration(labelText: '标题'),
             ),
             const SizedBox(height: 12),
             const Text(

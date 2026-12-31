@@ -6,11 +6,10 @@ import '../../core/moment/moment_api.dart';
 import '../../core/moment/moment_models.dart';
 import '../../core/pet/pet_state.dart';
 import '../../shared/widgets/empty_view.dart';
-import 'memory_image_preview_page.dart';
 import 'memory_video_player_page.dart';
 
-/// 精彩瞬间：渐变头部 + 类型筛选 + 今日/更多瞬间三列网格。
-/// 数据来自 GET /app/moment/list。
+/// 精彩瞬间：渐变头部 + 时间筛选 + 今日/更多瞬间三列网格。
+/// 数据来自 GET /app/moment/list（仅视频，timeRange 筛选 + pageNum/pageSize 分页）。
 class HighlightsPage extends StatefulWidget {
   const HighlightsPage({super.key});
 
@@ -25,31 +24,34 @@ class HighlightsPage extends StatefulWidget {
 }
 
 class _HighlightsPageState extends State<HighlightsPage> {
-  int _type = 0; // 0 全部 / 1 视频 / 2 照片
-  int _time = 0; // 0 近七天 / 1 近一月 / 2 全部
+  /// 时间筛选：TODAY 今日 / DAYS7 近七天 / DAYS30 近一月 / ALL 全部（缺省）
+  static const List<({String label, String value})> _ranges = [
+    (label: '全部', value: 'ALL'),
+    (label: '今日', value: 'TODAY'),
+    (label: '近七天', value: 'DAYS7'),
+    (label: '近一月', value: 'DAYS30'),
+  ];
+  String _timeRange = 'ALL';
 
-  // 接口返回：今日分组 + 往期分页（游标分页）
-  List<MomentItem> _today = const [];
-  List<MomentItem> _earlier = const [];
-  String? _cursor;
+  /// 平铺的视频列表（按 occurredAt 在前端分「今日 / 更多瞬间」）
+  List<MomentItem> _items = const [];
+  int _total = 0;
+  int _pageNum = 1;
   bool _hasMore = false;
 
   bool _loading = true;
   bool _loadingMore = false;
 
+  /// 空态文案：接口空页时可能带服务端提示（如宠物尚未同步 IoT）
+  String _emptyText = '暂无内容';
+
   static const int _pageSize = 20;
 
-  String get _mediaTypeValue => switch (_type) {
-        1 => 'VIDEO',
-        2 => 'PHOTO',
-        _ => 'ALL',
-      };
+  /// 临时播放地址内存缓存（key = momentId，有效期内复用，最长 5 分钟）
+  final Map<String, MomentMediaUrl> _urlCache = {};
 
-  String get _timeRangeValue => switch (_time) {
-        0 => 'DAYS7',
-        1 => 'DAYS30',
-        _ => 'ALL',
-      };
+  /// 正在换取播放地址的 momentId（用于卡片 loading 态）
+  String? _openingId;
 
   @override
   void initState() {
@@ -57,66 +59,141 @@ class _HighlightsPageState extends State<HighlightsPage> {
     _reload();
   }
 
-  int? _selectedPetId() => context.read<PetState>().selectedPet?.id;
+  /// 当前宠物 ID（接口必需参数 petId）：PetState 尚未加载时先拉一次宠物列表
+  Future<int?> _resolvePetId() async {
+    final petState = context.read<PetState>();
+    var petId = petState.selectedPet?.id;
+    if (petId == null || petId <= 0) {
+      if (!petState.isLoaded) {
+        await petState.loadPets();
+      }
+      petId = petState.selectedPet?.id;
+    }
+    return petId;
+  }
 
-  /// 首屏 / 切换筛选 / 下拉刷新：游标传空重新取第一页
+  /// 首屏 / 切换筛选 / 下拉刷新：重置 pageNum=1 重新查询
   Future<void> _reload() async {
     if (!_loading && mounted) setState(() => _loading = true);
-    final page = await MomentApiService.query(
-      petId: _selectedPetId(),
-      mediaType: _mediaTypeValue,
-      timeRange: _timeRangeValue,
+    final petId = await _resolvePetId();
+    if (!mounted) return;
+    final res = await MomentApiService.query(
+      petId: petId,
+      timeRange: _timeRange,
+      pageNum: 1,
       pageSize: _pageSize,
     );
     if (!mounted) return;
     setState(() {
-      if (page != null) {
-        _today = page.today;
-        _earlier = page.earlier;
-        _cursor = page.cursor;
-        _hasMore = page.hasMore;
-      }
       _loading = false;
+      if (res.success) {
+        _items = res.items;
+        _total = res.total;
+        _pageNum = 1;
+        _hasMore =
+            res.items.length >= _pageSize && res.total > res.items.length;
+        _emptyText = res.message.isNotEmpty ? res.message : '暂无内容';
+      }
     });
+    if (!res.success && res.message.isNotEmpty) _toast(res.message);
   }
 
-  /// 加载更多往期瞬间：带上一页返回的 cursor，结果追加到列表尾
+  /// 加载更多：pageNum 递增，已加载数量达到 total 或本页不足 pageSize 即停止
   Future<void> _loadMore() async {
-    final cursor = _cursor;
-    if (cursor == null || cursor.isEmpty || _loadingMore || !_hasMore) return;
+    if (_loadingMore || !_hasMore) return;
+    final next = _pageNum + 1;
     setState(() => _loadingMore = true);
-    final page = await MomentApiService.query(
-      petId: _selectedPetId(),
-      mediaType: _mediaTypeValue,
-      timeRange: _timeRangeValue,
-      cursor: cursor,
+    final petId = await _resolvePetId();
+    if (!mounted) return;
+    final res = await MomentApiService.query(
+      petId: petId,
+      timeRange: _timeRange,
+      pageNum: next,
       pageSize: _pageSize,
     );
     if (!mounted) return;
     setState(() {
-      if (page != null) {
-        _earlier = [..._earlier, ...page.earlier];
-        _cursor = page.cursor;
-        _hasMore = page.hasMore;
-      } else {
-        // 失败保留游标，可再次点击重试
-        _loadingMore = false;
-        return;
-      }
       _loadingMore = false;
+      if (!res.success) return; // 失败保留状态，可再次点击重试
+      _pageNum = next;
+      _items = [..._items, ...res.items];
+      _total = res.total;
+      _hasMore = res.items.length >= _pageSize && _items.length < _total;
     });
+    if (!res.success && res.message.isNotEmpty) _toast(res.message);
   }
 
-  void _setType(int v) {
-    if (_type == v) return;
-    setState(() => _type = v);
+  void _setRange(String value) {
+    if (_timeRange == value) return;
+    setState(() => _timeRange = value);
     _reload();
   }
 
-  void _setTime(int v) {
-    if (_time == v) return;
-    setState(() => _time = v);
-    _reload();
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF3D2E33),
+      ),
+    );
+  }
+
+  List<MomentItem> _todayItems() {
+    final now = DateTime.now();
+    return _items.where((m) {
+      final t = m.occurredAt?.toLocal();
+      return t != null &&
+          t.year == now.year &&
+          t.month == now.month &&
+          t.day == now.day;
+    }).toList();
+  }
+
+  List<MomentItem> _earlierItems() {
+    final today = _todayItems();
+    return _items.where((m) => !today.contains(m)).toList();
+  }
+
+  /// 点击卡片播放：先取临时播放地址（有效期内复用缓存），再进入播放页
+  Future<void> _play(MomentItem item) async {
+    final id = item.momentId;
+    if (id.isEmpty || _openingId != null) return;
+    final cached = _urlCache[id];
+    if (cached != null && !cached.isExpired) {
+      _openPlayer(id, cached.url);
+      return;
+    }
+    setState(() => _openingId = id);
+    final url = await _fetchPlayUrl(id);
+    if (!mounted) return;
+    setState(() => _openingId = null);
+    if (url != null && url.isNotEmpty) _openPlayer(id, url);
+  }
+
+  /// 换取临时播放地址并写入内存缓存；失败 toast 提示服务端 msg 并返回 null
+  Future<String?> _fetchPlayUrl(String momentId) async {
+    final res = await MomentApiService.fetchPlayUrl(momentId);
+    final data = res.data;
+    if (data == null || data.url.isEmpty) {
+      _toast(res.error ?? '获取视频播放地址失败，请稍后重试');
+      return null;
+    }
+    _urlCache[momentId] = data;
+    return data.url;
+  }
+
+  void _openPlayer(String momentId, String url) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MemoryVideoPlayerPage(
+          url: url,
+          // 播放中地址过期/加载失败时重新换取临时地址
+          onRefreshUrl: () => _fetchPlayUrl(momentId),
+        ),
+      ),
+    );
   }
 
   @override
@@ -158,44 +235,50 @@ class _HighlightsPageState extends State<HighlightsPage> {
                     )
                   : RefreshIndicator(
                       onRefresh: _reload,
-                      child:                       SingleChildScrollView(
+                      child: SingleChildScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(12, 0, 12, bottom + 24),
                         child: Column(
                           children: [
-                            _section('今日', _today),
-                            const SizedBox(height: 12),
-                            _section('更多瞬间', _earlier, withTime: true),
-                            if (_hasMore) ...[
-                              const SizedBox(height: 10),
-                              _loadMoreButton(),
-                            ],
-                            const SizedBox(height: 18),
-                            const Row(
-                              children: [
-                                Expanded(
-                                  child: Divider(
-                                    color: Color(0xFFE6DEE1),
-                                    height: 1,
-                                  ),
-                                ),
-                                SizedBox(width: 10),
-                                Text(
-                                  '暂无更多数据',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: HighlightsPage._sub,
-                                  ),
-                                ),
-                                SizedBox(width: 10),
-                                Expanded(
-                                  child: Divider(
-                                    color: Color(0xFFE6DEE1),
-                                    height: 1,
-                                  ),
+                            if (_items.isEmpty)
+                              _section('精彩瞬间', const [])
+                            else ...[
+                              _section('今日', _todayItems()),
+                              const SizedBox(height: 12),
+                              _section('更多瞬间', _earlierItems()),
+                              if (_hasMore) ...[
+                                const SizedBox(height: 10),
+                                _loadMoreButton(),
+                              ],
+                              if (!_hasMore) ...[
+                                const SizedBox(height: 18),
+                                const Row(
+                                  children: [
+                                    Expanded(
+                                      child: Divider(
+                                        color: Color(0xFFE6DEE1),
+                                        height: 1,
+                                      ),
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text(
+                                      '暂无更多数据',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: HighlightsPage._sub,
+                                      ),
+                                    ),
+                                    SizedBox(width: 10),
+                                    Expanded(
+                                      child: Divider(
+                                        color: Color(0xFFE6DEE1),
+                                        height: 1,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
-                            ),
+                            ],
                           ],
                         ),
                       ),
@@ -262,23 +345,19 @@ class _HighlightsPageState extends State<HighlightsPage> {
                     color: Colors.white,
                   ),
                 ),
-                const Positioned(
-                  right: 18,
-                  child: Icon(Icons.more_horiz, size: 22, color: Colors.white),
-                ),
               ],
             ),
           ),
           const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.only(left: 16),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(left: 16, right: 16),
             child: Row(
               children: [
-                _typeChip('全部', 0),
-                const SizedBox(width: 8),
-                _typeChip('视频', 1),
-                const SizedBox(width: 8),
-                _typeChip('照片', 2),
+                for (final r in _ranges) ...[
+                  if (r != _ranges.first) const SizedBox(width: 8),
+                  _rangeChip(r.label, r.value),
+                ],
               ],
             ),
           ),
@@ -287,10 +366,10 @@ class _HighlightsPageState extends State<HighlightsPage> {
     );
   }
 
-  Widget _typeChip(String label, int value) {
-    final selected = _type == value;
+  Widget _rangeChip(String label, String value) {
+    final selected = _timeRange == value;
     return GestureDetector(
-      onTap: () => _setType(value),
+      onTap: () => _setRange(value),
       child: Container(
         height: 32,
         padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -311,7 +390,7 @@ class _HighlightsPageState extends State<HighlightsPage> {
     );
   }
 
-  Widget _section(String title, List<MomentItem> items, {bool withTime = false}) {
+  Widget _section(String title, List<MomentItem> items) {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
       decoration: BoxDecoration(
@@ -346,16 +425,17 @@ class _HighlightsPageState extends State<HighlightsPage> {
                   color: HighlightsPage._sub,
                 ),
               ),
-              const Spacer(),
-              if (withTime) _timeTabs(),
             ],
           ),
           const SizedBox(height: 14),
           if (items.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
               child: Center(
-                child: EmptyView(text: '暂无内容', compact: true),
+                child: EmptyView(
+                  text: _items.isEmpty ? _emptyText : '暂无内容',
+                  compact: true,
+                ),
               ),
             )
           else
@@ -386,77 +466,11 @@ class _HighlightsPageState extends State<HighlightsPage> {
     );
   }
 
-  Widget _timeTabs() {
-    const labels = ['近七天', '近一月', '全部'];
-    return Container(
-      height: 28,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF6F4F2),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            GestureDetector(
-              onTap: () => _setTime(i),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: _time == i ? Colors.white : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: _time == i
-                      ? const [
-                          BoxShadow(
-                            color: Color(0x14000000),
-                            blurRadius: 4,
-                            offset: Offset(0, 1),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Text(
-                  labels[i],
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: _time == i
-                        ? HighlightsPage._ink
-                        : HighlightsPage._sub,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   Widget _tile(MomentItem item) {
+    final opening = _openingId == item.momentId;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        if (item.video) {
-          final url = item.videoUrl;
-          if (url == null || url.isEmpty) return;
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => MemoryVideoPlayerPage(url: url),
-            ),
-          );
-          return;
-        }
-        if (item.imageUrl.isEmpty) return;
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => MemoryImagePreviewPage(
-              urls: [item.imageUrl],
-              initialIndex: 0,
-            ),
-          ),
-        );
-      },
+      onTap: () => _play(item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -468,7 +482,47 @@ class _HighlightsPageState extends State<HighlightsPage> {
                 alignment: Alignment.center,
                 children: [
                   _cover(item),
-                  if (item.video)
+                  // 右下角时长角标
+                  if (item.durationSec > 0)
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x99000000),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.durationLabel,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.white,
+                            height: 1.1,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (opening)
+                    // 换取播放地址中的 loading 态
+                    Positioned.fill(
+                      child: Container(
+                        color: const Color(0x66000000),
+                        alignment: Alignment.center,
+                        child: const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
                     Container(
                       width: 34,
                       height: 34,
@@ -492,46 +546,34 @@ class _HighlightsPageState extends State<HighlightsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            item.title.isEmpty
-                ? (item.tag.isEmpty ? '精彩瞬间' : item.tag)
-                : item.title,
+            item.displayTitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, color: HighlightsPage._ink),
           ),
-          if (item.tag.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1E9ED),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                item.tag,
-                style: const TextStyle(
-                  fontSize: 10,
-                  color: HighlightsPage._chipInk,
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );
   }
 
   Widget _cover(MomentItem item) {
+    // 占位封面：thumbUrl 为空时展示深色底（时长角标仍可叠加）
     final placeholder = Container(
-      color: const Color(0xFFEFE7EA),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF4B3A40), Color(0xFF2F2429)],
+        ),
+      ),
       alignment: Alignment.center,
       child: const Icon(
-        Icons.image_outlined,
+        Icons.videocam_outlined,
         size: 22,
-        color: Color(0xFFB7A9AF),
+        color: Color(0x99FFFFFF),
       ),
     );
-    final url = item.imageUrl;
+    final url = (item.thumbUrl ?? '').trim();
     if (url.isEmpty) return placeholder;
     return Image.network(
       url,
@@ -572,5 +614,4 @@ class _HighlightsPageState extends State<HighlightsPage> {
       ),
     );
   }
-
 }

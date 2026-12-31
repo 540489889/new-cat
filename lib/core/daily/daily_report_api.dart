@@ -11,10 +11,33 @@ class DailyReportApi {
 
   static Future<DailyReportResult> fetchToday() async {
     final res = await ApiClient.instance.get('/app/dailyReport/today');
-    if (!res.isSuccess) return DailyReportResult.fail(res.message);
+    if (!res.isSuccess) {
+      // 后端在「当日尚未生成日报」时返回 success=false +「暂无日报数据」，
+      // 语义是还没有内容而非请求失败，归为空态，避免首页误报「加载失败」
+      if (isEmptyMessage(res.message)) {
+        return DailyReportResult.empty(res.message);
+      }
+      return DailyReportResult.fail(res.message);
+    }
     final map = res.asMap;
-    if (map.isEmpty) return DailyReportResult.fail('暂无日报数据');
-    return DailyReportResult.ok(DailyReport.fromJson(map));
+    if (map.isEmpty) return DailyReportResult.empty('暂无日报数据');
+    final report = DailyReport.fromJson(map);
+    if (report.summary.trim().isEmpty && report.tags.isEmpty) {
+      return DailyReportResult.empty('暂无日报数据');
+    }
+    return DailyReportResult.ok(report);
+  }
+
+  /// 判断后端提示文案是否表达「当日暂无日报」这类空态语义。
+  ///
+  /// 鉴权/权限类提示即使含「暂无」也仍按失败处理，避免掩盖真实错误。
+  static bool isEmptyMessage(String msg) {
+    final m = msg.trim();
+    if (m.isEmpty) return false;
+    const authKeys = ['权限', '登录', 'token', 'Token', '鉴权', '过期'];
+    if (authKeys.any(m.contains)) return false;
+    const emptyKeys = ['暂无', '未生成', '不存在', '没有日报'];
+    return emptyKeys.any(m.contains);
   }
 
   /// 日报列表：`GET /app/dailyReport/list?pageNum=&pageSize=`
@@ -115,16 +138,26 @@ class DailyReportResult {
     required this.isSuccess,
     required this.message,
     this.report,
+    this.isEmpty = false,
   });
 
   final bool isSuccess;
   final String message;
   final DailyReport? report;
 
+  /// 请求成功但当日尚无日报（后端返回「暂无日报数据」或 data 为空）
+  final bool isEmpty;
+
   factory DailyReportResult.ok(DailyReport report) => DailyReportResult._(
     isSuccess: true,
     message: '成功',
     report: report,
+  );
+
+  factory DailyReportResult.empty([String? msg]) => DailyReportResult._(
+    isSuccess: true,
+    message: msg ?? '暂无日报数据',
+    isEmpty: true,
   );
 
   factory DailyReportResult.fail([String? msg]) =>

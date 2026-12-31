@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../config/api_config.dart';
+import '../../core/ai/qwen_realtime_asr.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/http/api_client.dart';
 import '../../core/user/user_state.dart';
@@ -19,9 +21,12 @@ import 'ai_chart.dart';
 /// 协议：
 /// 1) `GET /app/member/getLLmToken` 用主后端 JWT 换取 LLM 专用 token；
 /// 2) `POST {llmBaseUrl}/api/agent/chat`，SSE 流式返回，事件 `text` / `done` / `error`；
-/// 3) 历史记录存 SharedPreferences（最多 100 条，仅 isUser + content）。
+/// 3) 历史记录存 SharedPreferences（最多 100 条，仅 isUser + content）；
+/// 4) 语音输入走阿里云百炼 Qwen-Audio-ASR-Streaming 实时识别（见 QwenRealtimeAsr），
+///    采用微信式「按住说话」：按住采集、松开发送、上滑取消，
+///    识别结果回填输入框，用户再手动发送。
 ///
-/// 设计稿中的「拍照识别 / 饮食查询 / 麦克风语音」当前没有对应能力，未接入。
+/// 设计稿中的「拍照识别 / 饮食查询」当前没有对应能力，未接入。
 class AiChatPage extends StatefulWidget {
   const AiChatPage({
     super.key,
@@ -48,8 +53,7 @@ class _AiChatPageState extends State<AiChatPage> {
   static const Color _sub = Color(0xFFA89EA2);
   static const Color _headerInk = Color(0xFF4A3A42);
   static const String _historyKey = 'ai_messages';
-  static const String _welcomeText =
-      '你好！我是 AI 宠物健康助手\n有什么关于宠物健康的问题可以问我哦~';
+  static const String _welcomeText = '你好！我是 AI 宠物健康助手\n有什么关于宠物健康的问题可以问我哦~';
 
   final _messages = <_ChatMessage>[];
   final _textCtrl = TextEditingController();
@@ -61,11 +65,50 @@ class _AiChatPageState extends State<AiChatPage> {
   String? _llmToken;
   bool _isStreaming = false;
   bool _loaded = false;
+
   /// 当前这轮 AI 回复是否已收到 chart 事件（纯图表回复不展示兜底文案）
   bool _hasChart = false;
 
   /// 入口带入的问题是否已自动发送，避免重复发送。
   bool _autoAsked = false;
+
+  // ---------------- 实时语音识别（Qwen-Audio-ASR-Streaming） ----------------
+
+  QwenRealtimeAsr? _asr;
+  bool _asrStarting = false;
+  bool _asrListening = false;
+
+  /// 开始录音前输入框已有文本：识别结果追加在其后
+  String _asrBaseText = '';
+  String _asrFinalText = '';
+  String _asrPartialText = '';
+
+  // ---------------- 按住说话（微信式语音输入） ----------------
+
+  /// 输入栏是否处于「按住说话」模式（false = 键盘输入）
+  bool _voiceMode = false;
+
+  /// 手指是否正按在「按住说话」按钮上
+  bool _holdActive = false;
+
+  /// 手指是否已上滑进入取消区
+  bool _holdCancel = false;
+
+  /// 手指按下时的全局坐标，用于计算上滑距离
+  Offset? _holdStartPos;
+
+  /// 本次按压开始时间（区分误触点击与真实按住）
+  DateTime? _holdStartAt;
+
+  /// 录音时长定时刷新（浮层显示「正在聆听 Ns」）
+  Timer? _holdTimer;
+  int _holdSeconds = 0;
+
+  /// 连接尚未完成时松手/取消：等 start 完成后统一取消，避免半连接状态
+  bool _asrDiscard = false;
+
+  /// 上滑取消的判定距离（向上滑动超过该值即进入取消区）
+  static const double _holdCancelDistance = 60;
 
   @override
   void initState() {
@@ -96,6 +139,9 @@ class _AiChatPageState extends State<AiChatPage> {
 
   @override
   void dispose() {
+    _holdTimer?.cancel();
+    _asr?.cancel();
+    _asr = null;
     _flushTimer?.cancel();
     _inputFocus
       ..removeListener(_onInputFocusChanged)
@@ -160,14 +206,19 @@ class _AiChatPageState extends State<AiChatPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = _messages
-          .where((m) =>
-              !m.isLoading && (m.content.trim().isNotEmpty || m.chartInfo != null))
+          .where(
+            (m) =>
+                !m.isLoading &&
+                (m.content.trim().isNotEmpty || m.chartInfo != null),
+          )
           .take(100)
-          .map((m) => {
-                'isUser': m.isUser,
-                'content': m.content,
-                if (m.chartInfo != null) 'chart': aiChartToJson(m.chartInfo!),
-              })
+          .map(
+            (m) => {
+              'isUser': m.isUser,
+              'content': m.content,
+              if (m.chartInfo != null) 'chart': aiChartToJson(m.chartInfo!),
+            },
+          )
           .toList();
       await prefs.setString(_historyKey, jsonEncode(list));
     } catch (_) {
@@ -437,6 +488,251 @@ class _AiChatPageState extends State<AiChatPage> {
     });
   }
 
+  // ---------------- 按住说话（微信式语音输入） ----------------
+
+  /// 切换「键盘输入 / 按住说话」模式
+  void _toggleVoiceMode() {
+    if (_holdActive || _asrStarting || _asrListening) return;
+    final next = !_voiceMode;
+    setState(() => _voiceMode = next);
+    if (next) {
+      // 进入语音模式：收起键盘
+      FocusScope.of(context).unfocus();
+    } else {
+      // 切回键盘输入：聚焦输入框弹出键盘
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _inputFocus.requestFocus();
+      });
+    }
+  }
+
+  /// 手指按下：立刻开始建连采集（不等松手，避免开头几个字丢失）
+  void _onHoldDown(PointerDownEvent e) {
+    if (_asrStarting || _asrListening || _holdActive) return;
+    if (_isStreaming) {
+      _toast('AI 正在回复中，请稍候再试');
+      return;
+    }
+    _holdStartPos = e.position;
+    _holdStartAt = DateTime.now();
+    _asrDiscard = false;
+    _holdSeconds = 0;
+    setState(() {
+      _holdActive = true;
+      _holdCancel = false;
+    });
+    _holdTimer?.cancel();
+    _holdTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _holdSeconds++);
+    });
+    _startAsr();
+  }
+
+  /// 手指移动：上滑超过阈值进入「取消」区
+  void _onHoldMove(PointerMoveEvent e) {
+    if (!_holdActive || _holdStartPos == null) return;
+    final cancel = _holdStartPos!.dy - e.position.dy > _holdCancelDistance;
+    if (cancel != _holdCancel) {
+      setState(() => _holdCancel = cancel);
+    }
+  }
+
+  /// 手指抬起：松开发送 / 上滑取消 / 切换为取消
+  void _onHoldUp() {
+    if (!_holdActive) return;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    final cancel = _holdCancel;
+    final heldMs = _holdStartAt == null
+        ? 0
+        : DateTime.now().difference(_holdStartAt!).inMilliseconds;
+    setState(() {
+      _holdActive = false;
+      _holdCancel = false;
+    });
+    if (cancel) {
+      _discardAsr();
+      return;
+    }
+    // 过短的按压视为误触：提示按住说话并丢弃本次识别
+    if (heldMs < 350) {
+      _toast('按住说话，说完再松开');
+      _discardAsr();
+      return;
+    }
+    // 连接尚未建立就松手：此时还没开始采集，直接丢弃并提示重按
+    if (_asrStarting) {
+      _toast('语音连接中，请按住说完再松开');
+      _discardAsr();
+      return;
+    }
+    if (_asrListening) {
+      _stopAsr();
+    }
+  }
+
+  /// 系统打断（来电/手势等）：取消本次识别
+  void _onHoldCancel() {
+    if (!_holdActive) return;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    setState(() {
+      _holdActive = false;
+      _holdCancel = false;
+    });
+    _discardAsr();
+  }
+
+  Future<void> _startAsr() async {
+    if (_isStreaming) {
+      _toast('AI 正在回复中，请稍候再试');
+      return;
+    }
+    if (_asr != null || _asrStarting) return;
+    setState(() {
+      _asrStarting = true;
+      _asrListening = false;
+    });
+    _asrDiscard = false;
+    _asrBaseText = _textCtrl.text;
+    _asrFinalText = '';
+    _asrPartialText = '';
+    final asr = QwenRealtimeAsr(
+      onPartial: (text) {
+        if (!mounted) return;
+        _asrPartialText = text;
+        _syncAsrInput();
+      },
+      onFinal: (text) {
+        if (!mounted) return;
+        _asrFinalText += text;
+        _asrPartialText = '';
+        _syncAsrInput();
+      },
+      onError: (message) {
+        if (!mounted) return;
+        _toast(message);
+      },
+    );
+    _asr = asr;
+    final ok = await asr.start();
+    if (!mounted) {
+      await asr.cancel();
+      return;
+    }
+    if (!ok) {
+      if (_asr == asr) _asr = null;
+      await asr.cancel();
+      if (mounted) {
+        setState(() {
+          _asrStarting = false;
+          _asrListening = false;
+          _asrDiscard = false;
+        });
+      }
+      return;
+    }
+    // 连接期间手指已松开取消：此时才走到这里，统一丢弃
+    if (_asrDiscard) {
+      _asrDiscard = false;
+      if (_asr == asr) _asr = null;
+      await asr.cancel();
+      if (mounted) {
+        setState(() {
+          _asrStarting = false;
+          _asrListening = false;
+        });
+      }
+      return;
+    }
+    setState(() {
+      _asrStarting = false;
+      _asrListening = true;
+    });
+  }
+
+  /// 放弃本次识别：取消会话并还原说话前的输入内容
+  void _discardAsr() {
+    final asr = _asr;
+    _resetAsrText();
+    if (asr == null) {
+      _asrDiscard = false;
+      if (mounted) {
+        setState(() {
+          _asrStarting = false;
+          _asrListening = false;
+        });
+      }
+      return;
+    }
+    if (_asrStarting) {
+      // 连接仍在进行：标记丢弃，start 完成后在 _startAsr 内统一取消
+      _asrDiscard = true;
+      return;
+    }
+    _asr = null;
+    _asrDiscard = false;
+    if (mounted) {
+      setState(() {
+        _asrStarting = false;
+        _asrListening = false;
+      });
+    }
+    asr.cancel();
+  }
+
+  /// 清掉本次识别临时写入输入框的内容，回到说话前的文本
+  void _resetAsrText() {
+    _asrFinalText = '';
+    _asrPartialText = '';
+    if (_textCtrl.text != _asrBaseText) {
+      _textCtrl.value = TextEditingValue(
+        text: _asrBaseText,
+        selection: TextSelection.collapsed(offset: _asrBaseText.length),
+      );
+    }
+  }
+
+  /// 把「原有输入 + 已确认句子 + 当前句中间结果」同步到输入框
+  void _syncAsrInput() {
+    final text = '$_asrBaseText$_asrFinalText$_asrPartialText';
+    _textCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _scrollToBottom();
+  }
+
+  Future<void> _stopAsr() async {
+    final asr = _asr;
+    if (asr == null) return;
+    setState(() {
+      _asrListening = false;
+      _asrStarting = true; // 收尾中：等待最终结果，避免重复操作
+    });
+    final transcript = (await asr.stop()).trim();
+    if (_asr == asr) _asr = null;
+    if (!mounted) return;
+    if (transcript.isNotEmpty) {
+      _asrFinalText = transcript;
+      _asrPartialText = '';
+      _syncAsrInput();
+    } else {
+      // 没识别到内容：还原说话前的输入
+      _resetAsrText();
+    }
+    setState(() {
+      _asrStarting = false;
+      _asrListening = false;
+      // 语音模式下拿到文字后自动切回键盘态，方便直接查看/发送
+      if (transcript.isNotEmpty && _voiceMode) _voiceMode = false;
+    });
+    if (transcript.isEmpty) {
+      _toast('没有识别到语音内容');
+    }
+  }
+
   // ---------------- UI ----------------
 
   @override
@@ -452,33 +748,41 @@ class _AiChatPageState extends State<AiChatPage> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [
-                Color(0xFFC3A6B2),
-                Color(0xFFF1E4E9),
-                Colors.white,
-              ],
+              colors: [Color(0xFFC3A6B2), Color(0xFFF1E4E9), Colors.white],
               stops: [0, 0.26, 0.5],
             ),
           ),
           child: SafeArea(
             bottom: false,
-            child: Column(
+            child: Stack(
               children: [
-                _buildHeader(),
-                Expanded(
-                  child: !_loaded
-                      ? const Center(child: CircularProgressIndicator())
-                      : _messages.isEmpty
-                      ? _buildWelcome()
-                      : ListView.builder(
-                          controller: _scrollCtrl,
-                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                          itemCount: _messages.length,
-                          itemBuilder: (_, i) =>
-                              _buildBubble(_messages[i], brand),
-                        ),
+                Column(
+                  children: [
+                    _buildHeader(),
+                    Expanded(
+                      child: !_loaded
+                          ? const Center(child: CircularProgressIndicator())
+                          : _messages.isEmpty
+                          ? _buildWelcome()
+                          : ListView.builder(
+                              controller: _scrollCtrl,
+                              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                              itemCount: _messages.length,
+                              itemBuilder: (_, i) =>
+                                  _buildBubble(_messages[i], brand),
+                            ),
+                    ),
+                    _buildInputBar(brand, bottomInset),
+                  ],
                 ),
-                _buildInputBar(brand, bottomInset),
+                // 「按住说话」浮层：压在输入栏上方、不挤压消息列表
+                if (_holdActive)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: bottomInset + 78,
+                    child: Center(child: _buildHoldOverlay()),
+                  ),
               ],
             ),
           ),
@@ -577,10 +881,7 @@ class _AiChatPageState extends State<AiChatPage> {
           children: [
             _ThinkingDots(color: brand),
             const SizedBox(width: 8),
-            const Text(
-              '正在思考',
-              style: TextStyle(fontSize: 13, color: _sub),
-            ),
+            const Text('正在思考', style: TextStyle(fontSize: 13, color: _sub)),
           ],
         ),
       );
@@ -631,16 +932,96 @@ class _AiChatPageState extends State<AiChatPage> {
     );
   }
 
+  /// 按住说话时的悬浮提示框（压在输入栏上方，不挤压消息列表）
+  Widget _buildHoldOverlay() {
+    final listening = _asrListening;
+    final live = '$_asrFinalText$_asrPartialText'.trim();
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 300),
+      margin: const EdgeInsets.symmetric(horizontal: 32),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: _holdCancel ? const Color(0xE8D9534F) : const Color(0xD9332A2E),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (listening)
+                const _VoiceWave(color: Colors.white)
+              else
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+              const SizedBox(width: 10),
+              Text(
+                listening ? '正在聆听 ${_holdSeconds}s' : '正在连接…',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          if (live.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              live,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.92),
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Text(
+            _holdCancel ? '松开手指，取消发送' : '松开发送 · 上滑取消',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.75),
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildInputBar(Color brand, double bottomInset) {
     return Container(
       padding: EdgeInsets.fromLTRB(20, 8, 20, 10 + bottomInset),
       color: Colors.transparent,
       child: Row(
+        // 输入框长高时，发送按钮沉到底部（与微信一致）
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
             child: Container(
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
+              // 单行时保持 46 高；输入内容变多时随文本行数自动长高（最多 4 行）
+              constraints: const BoxConstraints(minHeight: 46),
+              // 单行内容高度 30（语音图标）+ 上下各 8 = 46，与改造前一致
+              padding: _voiceMode
+                  ? const EdgeInsets.only(left: 6, right: 4)
+                  : const EdgeInsets.fromLTRB(18, 8, 14, 8),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(23),
@@ -650,29 +1031,9 @@ class _AiChatPageState extends State<AiChatPage> {
                 ),
               ),
               alignment: Alignment.center,
-              child: TextField(
-                controller: _textCtrl,
-                focusNode: _inputFocus,
-                textInputAction: TextInputAction.send,
-                maxLines: 1,
-                // 已聚焦时再次点击输入框也滚到最新
-                onTap: _scrollToBottom,
-                onSubmitted: (_) => _send(),
-                style: const TextStyle(fontSize: 14, color: _ink),
-                // TDesign 主题会给 TextField 注入下划线边框，
-                // 这里把所有状态的下划线都去掉，只保留外层胶囊描边
-                decoration: const InputDecoration(
-                  isCollapsed: true,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  hintText: '有什么问题都可以问我哦~',
-                  hintStyle: TextStyle(fontSize: 14, color: _sub),
-                ),
-              ),
+              child: _voiceMode
+                  ? _buildVoiceHoldBar(brand)
+                  : _buildTextInputRow(brand),
             ),
           ),
           const SizedBox(width: 12),
@@ -680,7 +1041,12 @@ class _AiChatPageState extends State<AiChatPage> {
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: _textCtrl,
             builder: (_, value, _) {
-              final enabled = value.text.trim().isNotEmpty && !_isStreaming;
+              final enabled =
+                  value.text.trim().isNotEmpty &&
+                  !_isStreaming &&
+                  !_asrListening &&
+                  !_asrStarting &&
+                  !_holdActive;
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: enabled ? () => _send() : null,
@@ -690,9 +1056,7 @@ class _AiChatPageState extends State<AiChatPage> {
                   height: 46,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: enabled
-                        ? brand
-                        : brand.withValues(alpha: 0.45),
+                    color: enabled ? brand : brand.withValues(alpha: 0.45),
                     boxShadow: enabled
                         ? [
                             BoxShadow(
@@ -725,6 +1089,146 @@ class _AiChatPageState extends State<AiChatPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// 键盘输入态：输入框 + 右侧语音图标（点击切到「按住说话」）
+  Widget _buildTextInputRow(Color brand) {
+    // 垂直居中：单行时文字与图标都居中，上下留白对称
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _textCtrl,
+            focusNode: _inputFocus,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.send,
+            // 微信式多行输入：默认单行，内容多时自动长高，最多 4 行后框内滚动
+            minLines: 1,
+            maxLines: 4,
+            // 已聚焦时再次点击输入框也滚到最新
+            onTap: _scrollToBottom,
+            onSubmitted: (_) => _send(),
+            style: const TextStyle(fontSize: 14, height: 1.35, color: _ink),
+            // TDesign 主题会给 TextField 注入下划线边框，
+            // 这里把所有状态的下划线都去掉，只保留外层胶囊描边
+            decoration: const InputDecoration(
+              isCollapsed: true,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              hintText: '有什么问题都可以问我哦~',
+              hintStyle: TextStyle(fontSize: 14, color: _sub),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        // 语音输入：切到「按住说话」模式（Qwen-Audio-ASR-Streaming）
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggleVoiceMode,
+          child: SizedBox(
+            width: 30,
+            height: 30,
+            child: Center(
+              child: Image.asset(
+                'assets/images/icon/voice-ico.png',
+                width: 20,
+                height: 20,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 按住说话态：左侧大按钮按住采集，右侧键盘图标切回输入
+  Widget _buildVoiceHoldBar(Color brand) {
+    final String label;
+    if (_holdCancel) {
+      label = '松开手指，取消发送';
+    } else if (_holdActive) {
+      label = _asrListening ? '松开 发送' : '正在连接…';
+    } else if (_asrStarting) {
+      label = '识别中…';
+    } else {
+      label = '按住 说话';
+    }
+    final highlight = _holdActive && !_holdCancel;
+    return Row(
+      children: [
+        Expanded(
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: _onHoldDown,
+            onPointerMove: _onHoldMove,
+            onPointerUp: (_) => _onHoldUp(),
+            onPointerCancel: (_) => _onHoldCancel(),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: 40,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _holdCancel
+                    ? const Color(0xFFF6DADA)
+                    : highlight
+                    ? brand.withValues(alpha: 0.12)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_asrStarting)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: brand,
+                        ),
+                      ),
+                    ),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: _holdCancel
+                          ? const Color(0xFFD9534F)
+                          : highlight
+                          ? brand
+                          : _ink.withValues(alpha: 0.85),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        // 切回键盘输入
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggleVoiceMode,
+          child: SizedBox(
+            width: 40,
+            height: 46,
+            child: Center(
+              child: Icon(
+                Icons.keyboard_alt_outlined,
+                size: 22,
+                color: brand.withValues(alpha: 0.85),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -831,6 +1335,61 @@ class _ThinkingDotsState extends State<_ThinkingDots>
           }),
         );
       },
+    );
+  }
+}
+
+/// 按住说话浮层里的跳动音柱（4 根竖条按正弦相位高低起伏）
+class _VoiceWave extends StatefulWidget {
+  const _VoiceWave({this.color = Colors.white});
+
+  final Color color;
+  static const double _size = 18;
+
+  @override
+  State<_VoiceWave> createState() => _VoiceWaveState();
+}
+
+class _VoiceWaveState extends State<_VoiceWave>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const size = _VoiceWave._size;
+    return SizedBox(
+      width: size * 1.7,
+      height: size,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, _) {
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: List.generate(4, (i) {
+              final phase = _controller.value * 2 * math.pi + i * 1.1;
+              final h = size * (0.3 + 0.7 * (0.5 + 0.5 * math.sin(phase)));
+              return Container(
+                width: 3,
+                height: h,
+                decoration: BoxDecoration(
+                  color: widget.color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              );
+            }),
+          );
+        },
+      ),
     );
   }
 }

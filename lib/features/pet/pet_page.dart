@@ -52,7 +52,9 @@ class _PetPageState extends State<PetPage> {
     final delta = px - _lastScrollPx;
     _lastScrollPx = px;
     if (delta == 0) return;
-    if (px <= 8) {
+    final pos = _scrollController.position;
+    // 回到顶部或已滚动到底部时强制显示浮条，避免停留时看不到 AI 入口
+    if (px <= 8 || pos.pixels >= pos.maxScrollExtent - 16) {
       _scrollAccum = 0;
       if (_aiBarHidden) setState(() => _aiBarHidden = false);
       return;

@@ -86,6 +86,9 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
   /// 页面是否已滚动（滚动时给顶部标题栏加阴影区隔内容）
   bool _scrolled = false;
 
+  /// 设备已离线：允许进入详情查看设备信息与历史数据，但控制功能不可用
+  bool get _offline => _device != null && !_device!.isOnline;
+
   @override
   void initState() {
     super.initState();
@@ -292,7 +295,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
         appBar: CircleTopBar(
           title: title,
           inAppBar: true,
-          trailing: _roundAction(Icons.settings_outlined, _openInfoSheet),
+          trailing: _roundAction(Icons.info_outlined, _openInfoSheet),
         ),
         bottomNavigationBar: _buildBottomBar(),
         body: _loading
@@ -333,6 +336,10 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
                             padding: EdgeInsets.fromLTRB(
                                 16, MediaQuery.of(context).padding.top + 56 + 8, 16, 32),
                             children: [
+                              if (_offline) ...[
+                                _buildOfflineBanner(),
+                                const SizedBox(height: 12),
+                              ],
                               _DeviceStreamView(
                                 homeDeviceId: widget.homeDeviceId,
                                 refreshKey: _streamRefreshKey,
@@ -390,6 +397,90 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
     );
   }
 
+  /// 离线横幅：说明当前仅可查看历史数据与设备信息，并提供刷新入口。
+  Widget _buildOfflineBanner() {
+    final lastOnline = _device?.lastOnline;
+    final sub = (lastOnline != null && lastOnline.isNotEmpty)
+        ? '上次在线：$lastOnline · 仅可查看设备信息与历史数据'
+        : '设备暂不可连接，仅可查看设备信息与历史数据';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3E6),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF6D8B8)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFCE3C8),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: const Icon(
+              Icons.wifi_off_rounded,
+              size: 19,
+              color: Color(0xFFD98324),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '设备已离线',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB4631B),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  sub,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    height: 1.35,
+                    color: Color(0xFFB47845),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _bannerAction('刷新', () => _loadAll()),
+        ],
+      ),
+    );
+  }
+
+  Widget _bannerAction(String label, VoidCallback onTap) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0xFFECC7A0)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFFB4631B),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _roundAction(IconData icon, VoidCallback? onTap) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -409,7 +500,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
           ],
         ),
         alignment: Alignment.center,
-        child: Icon(icon, size: 19, color: _ink),
+        child: Icon(icon, size: 17, color: const Color(0xFF2C2C2E)),
       ),
     );
   }
@@ -764,6 +855,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
                     isAuto ? Icons.auto_awesome : Icons.touch_app_outlined,
                     true,
                     _toggleMode,
+                    disabled: _offline,
                   ),
                   _buildBarButton(
                     '语音对话',
@@ -771,18 +863,21 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
                     _voiceState == _VoiceState.active ||
                         _voiceState == _VoiceState.requesting,
                     _toggleVoice,
+                    disabled: _offline,
                   ),
                   _buildBarButton(
                     '自动排水',
                     Icons.water_drop_outlined,
                     _autoDrainOn,
                     _toggleAutoDrain,
+                    disabled: _offline,
                   ),
                   _buildBarButton(
                     '更多',
                     Icons.expand_more,
                     false,
                     _openMoreSheet,
+                    disabled: _offline,
                   ),
                 ],
               ),
@@ -878,13 +973,20 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
     String label,
     IconData icon,
     bool selected,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    bool disabled = false,
+  }) {
     const active = Color(0xFF8D6778);
+    final disabledInk = const Color(0xFFC8C2C4);
+    final effectiveSelected = selected && !disabled;
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _controlling ? null : onTap,
+        onTap: _controlling
+            ? null
+            : (disabled
+                ? () => _toast('设备离线，无法控制')
+                : onTap),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -894,14 +996,16 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
               height: 50,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: selected ? active : Colors.white,
+                color: disabled
+                    ? const Color(0xFFF3F1F1)
+                    : (effectiveSelected ? active : Colors.white),
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
-                    color: selected
+                    color: effectiveSelected
                         ? const Color(0x338D6778)
                         : const Color(0x14000000),
-                    blurRadius: selected ? 10 : 8,
+                    blurRadius: effectiveSelected ? 10 : 8,
                     offset: const Offset(0, 2),
                   ),
                 ],
@@ -909,7 +1013,9 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
               child: Icon(
                 icon,
                 size: 22,
-                color: selected ? Colors.white : const Color(0xFF9C8E94),
+                color: disabled
+                    ? disabledInk
+                    : (effectiveSelected ? Colors.white : const Color(0xFF9C8E94)),
               ),
             ),
             const SizedBox(height: 6),
@@ -917,8 +1023,8 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
               label,
               style: TextStyle(
                 fontSize: 11,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected ? active : _sub,
+                fontWeight: effectiveSelected ? FontWeight.w600 : FontWeight.w400,
+                color: disabled ? disabledInk : (effectiveSelected ? active : _sub),
               ),
             ),
           ],
@@ -929,6 +1035,10 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
 
   /// 3.5 语音对话：申请票据 → 建立 WebRTC 单向喊话 → 维护会话状态
   Future<void> _toggleVoice() async {
+    if (_offline) {
+      _toast('设备离线，无法语音对话');
+      return;
+    }
     if (_voiceState == _VoiceState.requesting) return;
     if (_voiceState == _VoiceState.active) {
       await _voiceClient?.stop();
@@ -1182,7 +1292,6 @@ class _DeviceDetailPageState extends State<DeviceDetailPage>
                 _infoTile('固件', d.fwVersion ?? '-'),
                 _infoTile('在线状态', d.isOnline ? '在线' : '离线'),
                 _infoTile('上次在线', d.lastOnline ?? '-'),
-                if (d.deviceSpecs != null) _infoTile('规格', d.deviceSpecs!),
                 if (d.devicePrice != null)
                   _infoTile('价格', '¥${d.devicePrice!.toStringAsFixed(2)}'),
               ],

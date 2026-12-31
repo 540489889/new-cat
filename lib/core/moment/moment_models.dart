@@ -1,160 +1,181 @@
-/// 精彩瞬间列表返回：今日分组（today）+ 往期分页（earlier，游标分页）。
-class MomentPage {
-  final List<MomentItem> today;
-  final List<MomentItem> earlier;
+/// 精彩瞬间列表查询结果（GET /app/moment/list）。
+///
+/// - [success]：接口是否成功（code=200）；
+/// - [message]：失败时为业务错误提示（如「未找到所属家庭」「宠物不存在」）；
+///   成功但空页时可能带空态文案（如「宠物尚未同步到IoT平台，暂无精彩瞬间」）；
+/// - [items]/[total]：平铺的视频分页列表与总条数。
+class MomentQueryResult {
+  final bool success;
+  final String message;
+  final List<MomentItem> items;
+  final int total;
 
-  /// 下一页游标；为空表示没有更多
-  final String? cursor;
-  final bool hasMore;
-
-  const MomentPage({
-    this.today = const [],
-    this.earlier = const [],
-    this.cursor,
-    this.hasMore = false,
+  const MomentQueryResult({
+    required this.success,
+    this.message = '',
+    this.items = const [],
+    this.total = 0,
   });
 }
 
-/// 精彩瞬间数据模型。
+/// 视频临时播放地址（GET /app/moment/{momentId}/url 的返回）。
 ///
-/// 接口：GET /app/moment/list（真实字段名尚未完全确认，这里按常见写法宽松解析，
-/// 页面加载时会把原始 JSON 打到日志里便于核对）。
+/// 地址最长有效 5 分钟，播放与下载共用；同一 momentId 可在有效期内内存复用。
+class MomentMediaUrl {
+  final String url;
+
+  /// 到期时间（东八区 `yyyy-MM-dd HH:mm:ss`），可空
+  final DateTime? expiresAt;
+
+  const MomentMediaUrl({required this.url, this.expiresAt});
+
+  /// 是否已过期（无法解析到期时间时按未过期处理，交由播放器/重新请求兜底）
+  bool get isExpired {
+    final e = expiresAt;
+    return e != null && !DateTime.now().isBefore(e);
+  }
+
+  factory MomentMediaUrl.fromJson(Map<String, dynamic> json) {
+    return MomentMediaUrl(
+      url: (json['url'] ?? '').toString().trim(),
+      expiresAt: _parseExpiresAt(json['expiresAt']),
+    );
+  }
+
+  /// 服务端返回东八区无时区时间串（`yyyy-MM-dd HH:mm:ss`），按 +08:00 解析
+  static DateTime? _parseExpiresAt(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is int) {
+      if (raw <= 0) return null;
+      final ms = raw < 100000000000 ? raw * 1000 : raw;
+      return DateTime.fromMillisecondsSinceEpoch(ms);
+    }
+    final s = raw.toString().trim();
+    if (s.isEmpty) return null;
+    final iso = s.contains('T') ? s : s.replaceFirst(' ', 'T');
+    if (iso.contains('+') || iso.endsWith('Z')) {
+      return DateTime.tryParse(iso)?.toLocal();
+    }
+    return DateTime.tryParse('$iso+08:00')?.toLocal();
+  }
+}
+
+/// 精彩瞬间视频条目（GET /app/moment/list 的 MomentVo）。
+///
+/// 列表仅返回视频元数据：`thumbUrl` 为临时封面（最长 24h，不落库），
+/// 播放地址需点击时另行调用 `GET /app/moment/{momentId}/url` 获取。
 class MomentItem {
-  final int id;
+  /// 瞬间 ID（iot 媒体编号，数字字符串）；用于换取播放地址 / 删除
+  final String momentId;
 
-  /// 标题（如「超级神虎进食中」）
-  final String title;
+  /// 媒体类型，固定 `VIDEO`
+  final String mediaType;
 
-  /// 行为标签（如「喝水」「发呆」）
-  final String tag;
+  /// 标题（上游未下发，恒为 null；展示时用 [displayTitle] 兜底）
+  final String? title;
 
-  /// 封面/图片地址（视频时为视频封面）
-  final String imageUrl;
+  /// 视频封面预览图（临时签名地址，最长 24h，可空）
+  final String? thumbUrl;
 
-  /// 是否为视频
-  final bool video;
+  /// 视频时长（秒），可空
+  final int durationSec;
 
-  /// 视频地址（仅视频有）
-  final String? videoUrl;
+  /// 内容标签（上游未下发，当前恒为空）
+  final List<String> tags;
 
-  /// 发生时间，用于「今日/更多瞬间」与时间范围筛选
-  final DateTime? time;
+  /// 发生时间（东八区 ISO8601 带时区，解析后可 toLocal 展示）
+  final DateTime? occurredAt;
+
+  /// 是否已保存到本地相册（服务端无回写，恒为 false，本地维护）
+  final bool saved;
 
   const MomentItem({
-    required this.id,
-    required this.title,
-    required this.tag,
-    required this.imageUrl,
-    this.video = false,
-    this.videoUrl,
-    this.time,
+    required this.momentId,
+    this.mediaType = 'VIDEO',
+    this.title,
+    this.thumbUrl,
+    this.durationSec = 0,
+    this.tags = const [],
+    this.occurredAt,
+    this.saved = false,
   });
 
+  bool get isVideo => mediaType.toUpperCase() == 'VIDEO';
+
+  /// 标题兜底：title 为空时展示「精彩瞬间」
+  String get displayTitle {
+    final t = (title ?? '').trim();
+    return t.isEmpty ? '精彩瞬间' : t;
+  }
+
+  /// 时长展示：秒 → `m:ss`（如 32 → `0:32`）
+  String get durationLabel {
+    final total = durationSec > 0 ? durationSec : 0;
+    final m = total ~/ 60;
+    final s = total % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
   factory MomentItem.fromJson(Map<String, dynamic> json) {
-    final videoUrl = _firstUrl(
-      json['videoUrl'] ?? json['video'] ?? json['mediaUrl'] ?? json['videoPath'],
-    );
-    final type = _str(
-      json['momentType'] ?? json['mediaType'] ?? json['type'],
-    ).toLowerCase();
-    final isVideo = videoUrl.isNotEmpty || type.contains('video');
-
-    final image = isVideo
-        ? _firstUrlFromFields(json, const [
-            'coverUrl',
-            'cover',
-            'poster',
-            'thumbnail',
-            'imgUrl',
-            'image',
-            'imageUrl',
-            'pic',
-            'url',
-          ])
-        : _firstUrlFromFields(json, const [
-            'imgUrl',
-            'image',
-            'imageUrl',
-            'url',
-            'pic',
-            'pics',
-            'images',
-            'photoUrls',
-            'coverUrl',
-            'cover',
-            'thumbnail',
-          ]);
-
-    final title = _str(
-      json['title'] ?? json['desc'] ?? json['description'] ?? json['content'] ??
-          json['text'],
-    ).trim();
-    final tag = _str(
-      json['tag'] ?? json['label'] ?? json['behavior'] ?? json['action'] ??
-          json['mood'] ?? json['words'] ?? json['category'],
-    ).trim();
-
+    final rawTags = json['tags'];
+    final tagList = <String>[];
+    if (rawTags is List) {
+      for (final e in rawTags) {
+        if (e is Map) {
+          final name = (e['name'] ?? e['title'] ?? e['tag'] ?? '')
+              .toString()
+              .trim();
+          if (name.isNotEmpty) tagList.add(name);
+        } else {
+          final s = e.toString().trim();
+          if (s.isNotEmpty) tagList.add(s);
+        }
+      }
+    } else if (json['tag'] is String &&
+        (json['tag'] as String).trim().isNotEmpty) {
+      tagList.add((json['tag'] as String).trim());
+    }
+    final titleRaw =
+        json['title'] ??
+        json['content'] ??
+        json['desc'] ??
+        json['description'] ??
+        json['text'];
+    final thumbRaw =
+        json['thumbUrl'] ??
+        json['coverUrl'] ??
+        json['cover'] ??
+        json['poster'] ??
+        json['thumbnail'] ??
+        json['imgUrl'] ??
+        json['imageUrl'] ??
+        json['image'] ??
+        json['pic'];
     return MomentItem(
-      id: _asInt(json['momentId'] ?? json['id']),
-      title: title,
-      tag: tag,
-      imageUrl: image,
-      video: isVideo,
-      videoUrl: videoUrl.isEmpty ? null : videoUrl,
-      time: _asDate(
-        json['createTime'] ?? json['createAt'] ?? json['createdAt'] ??
-            json['happenTime'] ?? json['happenDate'] ?? json['time'] ??
+      momentId: (json['momentId'] ?? json['id'] ?? '').toString().trim(),
+      mediaType: (json['mediaType'] ?? json['momentType'] ?? 'VIDEO')
+          .toString(),
+      title: titleRaw?.toString(),
+      thumbUrl: (thumbRaw ?? '').toString().trim(),
+      durationSec: _asInt(json['durationSec'] ?? json['duration']),
+      tags: tagList,
+      occurredAt: _asDate(
+        json['occurredAt'] ??
+            json['createTime'] ??
+            json['createdAt'] ??
+            json['happenTime'] ??
+            json['happenDate'] ??
+            json['time'] ??
             json['date'],
       ),
+      saved: json['saved'] == true,
     );
-  }
-
-  static String _firstUrlFromFields(
-    Map<String, dynamic> json,
-    List<String> keys,
-  ) {
-    for (final k in keys) {
-      final url = _firstUrl(json[k]);
-      if (url.isNotEmpty) return url;
-    }
-    return '';
-  }
-
-  /// 兼容字符串 / 数组（取首个非空）/ 对象（url|src|fileUrl...）
-  static String _firstUrl(dynamic v) {
-    if (v == null) return '';
-    if (v is String) return v.trim();
-    if (v is List) {
-      for (final e in v) {
-        final u = _firstUrl(e);
-        if (u.isNotEmpty) return u;
-      }
-      return '';
-    }
-    if (v is Map) {
-      return _firstUrl(
-        v['url'] ?? v['src'] ?? v['path'] ?? v['fileUrl'] ?? v['imgUrl'] ??
-            v['videoUrl'] ?? v['cover'],
-      );
-    }
-    return '';
-  }
-
-  static String _str(dynamic v) {
-    if (v == null) return '';
-    if (v is List) {
-      return v.map(_str).where((e) => e.isNotEmpty).join('·');
-    }
-    if (v is Map) {
-      return _str(v['name'] ?? v['title'] ?? v['value'] ?? v['label'] ?? '');
-    }
-    return '$v';
   }
 
   static int _asInt(dynamic v) {
     if (v is int) return v;
-    if (v is num) return v.toInt();
-    return int.tryParse(_str(v).trim()) ?? 0;
+    if (v is num) return v.round();
+    return int.tryParse(v?.toString() ?? '') ?? 0;
   }
 
   static DateTime? _asDate(dynamic v) {
@@ -164,7 +185,7 @@ class MomentItem {
       final ms = v < 100000000000 ? v * 1000 : v;
       return DateTime.fromMillisecondsSinceEpoch(ms);
     }
-    final s = _str(v).trim();
+    final s = v?.toString().trim() ?? '';
     if (s.isEmpty) return null;
     return DateTime.tryParse(s.replaceFirst(' ', 'T'));
   }

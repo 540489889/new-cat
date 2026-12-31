@@ -3,12 +3,14 @@ import 'package:provider/provider.dart';
 import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/pet/pet_api.dart';
+import '../../core/pet/pet_avatar_cache.dart';
 import '../../core/pet/pet_models.dart';
 import '../../core/pet/pet_state.dart';
 import '../../core/router/app_router.dart';
 import '../../shared/widgets/circle_top_bar.dart';
 import '../../shared/widgets/status_bar_style.dart';
 import 'pet_3d_generated_page.dart';
+import 'pet_3d_generation_page.dart';
 import 'pet_field_edit_page.dart';
 import '../shop/shop_theme.dart';
 
@@ -242,6 +244,8 @@ class _PetEditPageState extends State<PetEditPage> {
         TToast.showText(res.message, context: context);
         return;
       }
+      // 删除成功：清理该宠物的数字分身本地缓存
+      await PetAvatarCache.instance.clear(widget.pet!.id);
       await context.read<PetState>().refresh();
       if (!mounted) return;
       TToast.showSuccess('已删除', context: context);
@@ -410,14 +414,24 @@ class _PetEditPageState extends State<PetEditPage> {
                         final imageUrl = coverUrl.isNotEmpty
                             ? coverUrl
                             : (_headimg.isNotEmpty ? _headimg : null);
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => Pet3DGeneratedPage(
-                              videoUrl: videoUrl.isEmpty ? null : videoUrl,
-                              imageUrl: imageUrl,
+                        if (videoUrl.isNotEmpty) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => Pet3DGeneratedPage(
+                                videoUrl: videoUrl,
+                                imageUrl: imageUrl,
+                              ),
                             ),
-                          ),
-                        );
+                          );
+                        } else {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => Pet3DGenerationPage(
+                                petImageUrl: imageUrl,
+                              ),
+                            ),
+                          );
+                        }
                       },
                     ),
                   ],
