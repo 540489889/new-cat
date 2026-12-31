@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:tdesign_flutter/tdesign_flutter.dart';
+
+import '../../core/media/gallery_saver.dart';
 
 /// 真实回忆视频播放页：黑底全屏，用 media_kit 播放（与首页同一套播放器，
 /// 首页能播这里就能播）。带声音、默认播放控件，点左上角关闭返回。
@@ -27,6 +30,12 @@ class _MemoryVideoPlayerPageState extends State<MemoryVideoPlayerPage> {
   VideoController? _controller;
   bool _failed = false;
   bool _retrying = false;
+
+  /// 当前实际播放地址（重试换地址后会更新），保存到相册按它下载
+  late String _currentUrl = widget.url;
+
+  /// 正在保存视频到相册
+  bool _saving = false;
 
   @override
   void initState() {
@@ -65,6 +74,7 @@ class _MemoryVideoPlayerPageState extends State<MemoryVideoPlayerPage> {
   }
 
   Future<void> _open(String url) async {
+    _currentUrl = url;
     try {
       final player = Player();
       final controller = VideoController(player);
@@ -87,6 +97,22 @@ class _MemoryVideoPlayerPageState extends State<MemoryVideoPlayerPage> {
   void dispose() {
     _player?.dispose();
     super.dispose();
+  }
+
+  /// 下载当前视频并保存到相册
+  Future<void> _saveVideo() async {
+    if (_saving) return;
+    final url = _currentUrl.trim();
+    if (url.isEmpty) return;
+    setState(() => _saving = true);
+    final res = await GallerySaver.saveVideoUrl(url);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (res.success) {
+      TToast.showSuccess('已保存到相册', context: context);
+    } else {
+      TToast.showText(res.message, context: context);
+    }
   }
 
   @override
@@ -150,26 +176,65 @@ class _MemoryVideoPlayerPageState extends State<MemoryVideoPlayerPage> {
                       wakelock: true,
                     ),
             ),
-            SafeArea(
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: GestureDetector(
-                  onTap: () => Navigator.of(context).pop(),
-                  child: Container(
-                    margin: const EdgeInsets.all(12),
-                    width: 36,
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: const BoxDecoration(
-                      color: Color(0x66000000),
-                      shape: BoxShape.circle,
+            // 必须用 Positioned 占位：Stack 尺寸由非定位子组件决定，
+            // 若 SafeArea(Row) 直接作为非定位子组件，Stack 会被压成按钮行高度（约 60），
+            // 整个播放区就缩在页面顶部一小条里
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                child: Row(
+                  children: [
+                    GestureDetector(
+                      onTap: () => Navigator.of(context).pop(),
+                      child: Container(
+                        margin: const EdgeInsets.all(12),
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: Color(0x66000000),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.arrow_back_ios_new,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.arrow_back_ios_new,
-                      size: 16,
-                      color: Colors.white,
+                    const Spacer(),
+                    // 保存视频到相册
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _saving ? null : _saveVideo,
+                      child: Container(
+                        margin: const EdgeInsets.all(12),
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: Color(0x66000000),
+                          shape: BoxShape.circle,
+                        ),
+                        child: _saving
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.download_rounded,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),

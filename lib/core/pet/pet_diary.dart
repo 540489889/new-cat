@@ -3,12 +3,17 @@
 /// 后端字段名以实际返回为准，这里做宽松解析；拿到未知结构时
 /// [PetDiaryApi.latest] 会打印原始 JSON 便于核对。
 class PetDiary {
+  /// 日记 id（detail 接口 `/pet/diaries/detail/{diaryId}` 需要）
+  final String id;
   final String title;
   final String summary;
 
   /// 一句话气泡（如「今天活力满满」），展示为首个标签
   final String bubble;
   final String? coverUrl;
+
+  /// 日记配图列表（photoUrls / photos / images），首张同时作为封面
+  final List<String> photoUrls;
 
   /// 周龄（第 N 周），后端没给就为空
   final int? week;
@@ -21,10 +26,12 @@ class PetDiary {
   final bool updated;
 
   const PetDiary({
+    this.id = '',
     required this.title,
     required this.summary,
     this.bubble = '',
     this.coverUrl,
+    this.photoUrls = const [],
     this.week,
     this.time,
     this.status = '',
@@ -56,13 +63,16 @@ class PetDiary {
   /// ```
   factory PetDiary.fromJson(Map<String, dynamic> json) {
     final rawStatus = _asString(json['status']).trim();
+    final photos = _photoList(json);
     return PetDiary(
+      id: _asString(json['diaryId'] ?? json['diary_id'] ?? json['id']).trim(),
       title: _asString(json['title'] ?? json['theme'] ?? json['name']).trim(),
       summary: _asString(
         json['content'] ?? json['summary'] ?? json['text'] ?? json['desc'],
       ).trim(),
       bubble: _asString(json['bubble'] ?? json['tag'] ?? json['tip']).trim(),
-      coverUrl: _cover(json),
+      coverUrl: photos.isNotEmpty ? photos.first : _cover(json),
+      photoUrls: photos,
       week: _asIntOrNull(
         json['week'] ?? json['weekNo'] ?? json['weekNum'] ?? json['weekAge'],
       ),
@@ -82,15 +92,27 @@ class PetDiary {
     );
   }
 
-  /// 封面：photoUrls 取首张，兼容其它单图字段
-  static String? _cover(Map<String, dynamic> json) {
-    final photos = json['photoUrls'] ?? json['photos'] ?? json['images'];
+  /// 图片列表：photoUrls / photos / images 兼容字符串或对象项
+  static List<String> _photoList(Map<String, dynamic> json) {
+    final photos =
+        json['photoUrls'] ??
+        json['photo_urls'] ??
+        json['photos'] ??
+        json['images'];
+    final out = <String>[];
     if (photos is List) {
       for (final p in photos) {
         final url = _photoUrl(p);
-        if (url.isNotEmpty) return url;
+        if (url.isNotEmpty) out.add(url);
       }
     }
+    return out;
+  }
+
+  /// 封面：photoUrls 取首张，兼容其它单图字段
+  static String? _cover(Map<String, dynamic> json) {
+    final photos = _photoList(json);
+    if (photos.isNotEmpty) return photos.first;
     final candidates = [
       json['coverUrl'],
       json['cover'],

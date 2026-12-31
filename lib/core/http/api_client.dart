@@ -176,7 +176,9 @@ class ApiClient {
     final request = http.Request(method, uri)
       ..headers.addAll(headers);
     if (body != null) request.body = body;
-    final streamed = await _client.send(request);
+    final streamed = await _client
+        .send(request)
+        .timeout(const Duration(seconds: ApiConfig.receiveTimeout));
     return http.Response.fromStream(streamed);
   }
 

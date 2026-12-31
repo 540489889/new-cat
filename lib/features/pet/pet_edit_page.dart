@@ -29,6 +29,9 @@ class PetEditPage extends StatefulWidget {
 }
 
 class _PetEditPageState extends State<PetEditPage> {
+  /// 宠物资料页「查看3D形象」入口开关（目前隐藏，置 true 恢复）
+  static const bool _show3DEntry = false;
+
   final _nameCtrl = TextEditingController();
   final _varietyCtrl = TextEditingController();
   final _weightCtrl = TextEditingController();
@@ -402,7 +405,8 @@ class _PetEditPageState extends State<PetEditPage> {
                         : '${_weightCtrl.text} kg',
                     onTap: () => _editViaGuide('detail'),
                   ),
-                  if (_isEdit) ...[
+                  // 「查看3D形象」入口暂时隐藏（恢复时把 _show3DEntry 改为 true）
+                  if (_show3DEntry && _isEdit) ...[
                     _divider,
                     _optionRow(
                       label: '查看3D形象',

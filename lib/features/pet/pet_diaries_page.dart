@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/pet/pet_diary.dart';
 import '../../core/pet/pet_diary_api.dart';
 import '../../shared/widgets/empty_view.dart';
+import 'pet_diary_detail_page.dart';
 
 /// 冒险日记列表：数据来自 GET /app/pet/diaries/list。
 ///
@@ -67,10 +68,7 @@ class _PetDiariesPageState extends State<PetDiariesPage> {
           children: [
             _header(top),
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: _load,
-                child: _buildBody(),
-              ),
+              child: RefreshIndicator(onRefresh: _load, child: _buildBody()),
             ),
           ],
         ),
@@ -146,9 +144,7 @@ class _PetDiariesPageState extends State<PetDiariesPage> {
   Widget _buildBody() {
     final bottom = MediaQuery.of(context).padding.bottom;
     if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2.4),
-      );
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2.4));
     }
     if (_items.isEmpty) {
       return ListView(
@@ -213,53 +209,62 @@ class _PetDiariesPageState extends State<PetDiariesPage> {
   }
 
   Widget _storyRow(PetDiary diary, {bool isLatest = false}) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: _cover(diary),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      // 点击进入详情页：detail 接口拉取完整内容（列表项先作首屏占位）
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PetDiaryDetailPage(diaryId: diary.id, initial: diary),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                diary.title.isEmpty ? '踏上勇气与好奇心的冒险' : diary.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: PetDiariesPage.ink,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                diary.summary.isEmpty ? '今天的故事还在路上…' : diary.summary,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: PetDiariesPage.sub,
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                _meta(diary, isLatest),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF9C918F),
-                ),
-              ),
-            ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: _cover(diary),
           ),
-        ),
-      ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  diary.title.isEmpty ? '踏上勇气与好奇心的冒险' : diary.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: PetDiariesPage.ink,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  diary.summary.isEmpty ? '今天的故事还在路上…' : diary.summary,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: PetDiariesPage.sub,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _meta(diary, isLatest),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF9C918F),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

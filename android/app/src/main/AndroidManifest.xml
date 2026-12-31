@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 保存图片/视频到相册（gal 插件）：API <= 29 写公共目录需要存储权限 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"/>
     <!-- 设备语音对讲（WebRTC 麦克风采集） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- 阿里云一键登录权限 -->

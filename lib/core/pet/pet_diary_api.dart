@@ -69,6 +69,45 @@ class PetDiaryApi {
     return items;
   }
 
+  /// 日记详情：`GET /app/pet/diaries/detail/{diaryId}`
+  ///
+  /// 请求失败 / 无内容返回 null。兼容 data 直接是日记对象，
+  /// 或包在 `diary` / `data` 里的结构。
+  static Future<PetDiary?> detail(String diaryId) async {
+    final id = diaryId.trim();
+    if (id.isEmpty) return null;
+    final res = await ApiClient.instance.get('/app/pet/diaries/detail/$id');
+    debugPrint(
+      '[PetDiary] detail id=$id isSuccess=${res.isSuccess} '
+      'msg=${res.message} data=${res.data}',
+    );
+    if (!res.isSuccess) return null;
+
+    dynamic data = res.data;
+    if (data is List && data.isNotEmpty) data = data.first;
+    if (data is Map) {
+      final inner = data['diary'] ?? data['detail'] ?? data['data'];
+      // 外层缺正文时向内解包（兼容 { diary: {...} } / { data: {...} }）
+      final hasBody =
+          data['content'] != null ||
+          data['summary'] != null ||
+          data['title'] != null;
+      if (!hasBody && inner is Map) data = inner;
+    }
+    if (data is! Map) return null;
+    final map = Map<String, dynamic>.from(data);
+    if (map.isEmpty) return null;
+
+    try {
+      final diary = PetDiary.fromJson(map);
+      if (diary.title.isEmpty && diary.summary.isEmpty) return null;
+      return diary;
+    } catch (err) {
+      debugPrint('[PetDiary] detail parse error: $err item=$map');
+      return null;
+    }
+  }
+
   /// data 可能是数组，也可能是 {list|rows|records|items|content: [...]} 包裹
   static List<dynamic> _extractList(dynamic data) {
     if (data is List) return data;

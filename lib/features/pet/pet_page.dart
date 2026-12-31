@@ -3,6 +3,9 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/device/device_service.dart';
+import '../../core/device/home_device.dart';
+import '../../core/family/family_state.dart';
 import '../../core/pet/pet_diary.dart';
 import '../../core/pet/pet_diary_api.dart';
 import '../../core/pet/pet_highlight.dart';
@@ -11,7 +14,10 @@ import '../../core/pet/pet_state.dart';
 import '../../core/router/app_router.dart';
 import '../../shared/widgets/empty_view.dart';
 import '../../shared/widgets/no_pet_guide.dart';
+import '../device/device_detail_page.dart';
+import '../device/device_stream_view.dart';
 import 'memory_video_player_page.dart';
+import 'pet_diary_detail_page.dart';
 import 'pet_highlight_list_page.dart';
 
 /// 宠物页：宠物档案卡 + 功能入口宫格 + 今日冒险日记 + 今日集锦 + AI 问答浮条。
@@ -104,7 +110,8 @@ class _PetPageState extends State<PetPage> {
     // extendBody 下 padding.bottom 已含底部胶囊 TabBar 高度，再留少量间距（与健康页一致）
     final bottomPad = bottomInset + 76.0;
     // 折叠头完整收起所需的滚动距离（不含状态栏，topInset 在 max/min 中抵消）
-    const collapseRange = PetPage._titleBarHeight +
+    const collapseRange =
+        PetPage._titleBarHeight +
         _PetHeaderDelegate.cardExtent -
         _PetHeaderDelegate.miniBarHeight;
     // 未收起时距视口底部还缺的滚动距离，由「今日集锦」卡片拉伸吸收：
@@ -142,6 +149,7 @@ class _PetPageState extends State<PetPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      _RealtimeCameraCard(),
                       _FeatureGrid(),
                       _AdventureDiaryCard(),
                     ],
@@ -155,7 +163,8 @@ class _PetPageState extends State<PetPage> {
                   padding: EdgeInsets.only(bottom: bottomPad),
                   sliver: SliverLayoutBuilder(
                     builder: (context, constraints) {
-                      final missing = constraints.viewportMainAxisExtent -
+                      final missing =
+                          constraints.viewportMainAxisExtent -
                           constraints.precedingScrollExtent +
                           fillExtra;
                       return SliverToBoxAdapter(
@@ -190,7 +199,8 @@ class _PetPageState extends State<PetPage> {
                   // 点击浮条进入 AI 对话（与首页一致，语音暂未接入，整条作为入口）
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => Navigator.of(context).pushNamed(AppRoutes.aiChat),
+                    onTap: () =>
+                        Navigator.of(context).pushNamed(AppRoutes.aiChat),
                     child: const _AiBar(),
                   ),
                 ),
@@ -649,8 +659,7 @@ class _PetProfileCardState extends State<_PetProfileCard> {
     // 性别：male → GG，female → MM（与编辑页同口径）
     final sex = selected?.sex ?? '';
     final genderIcon = sex == 'male' ? Icons.male : Icons.female;
-    final genderText =
-        sex.isEmpty ? emptyText : (sex == 'male' ? 'GG' : 'MM');
+    final genderText = sex.isEmpty ? emptyText : (sex == 'male' ? 'GG' : 'MM');
     // 年龄：基于 birthday 计算，生日缺失时 ageLabel 返回 '/'
     final ageLabel = selected?.ageLabel ?? '/';
     final ageText = ageLabel == '/' ? emptyText : ageLabel;
@@ -737,8 +746,8 @@ class _PetProfileCardState extends State<_PetProfileCard> {
                   child: AnimatedBuilder(
                     animation: _pageCtrl!,
                     builder: (ctx, __) {
-                      final page = _pageCtrl!.page ??
-                          petState.selectedIndex.toDouble();
+                      final page =
+                          _pageCtrl!.page ?? petState.selectedIndex.toDouble();
                       final diff = i - page;
                       // 侧边头像明显缩小（约0.6倍），贴近当前头像，还原设计稿
                       final scale = (1 - diff.abs() * 0.42).clamp(0.55, 1.0);
@@ -752,8 +761,7 @@ class _PetProfileCardState extends State<_PetProfileCard> {
                           ..rotateY(angle),
                         child: Transform.scale(
                           scale: scale,
-                          child:
-                              Center(child: bigAvatar(head, ringed: ringed)),
+                          child: Center(child: bigAvatar(head, ringed: ringed)),
                         ),
                       );
                     },
@@ -999,8 +1007,7 @@ class _FeatureGrid extends StatelessWidget {
     ];
     // 暂时隐藏的入口：只从宫格里移除，恢复时把标题从这里删掉即可
     const hiddenTitles = {'时间胶囊', '冒险日记'};
-    final visible =
-        items.where((it) => !hiddenTitles.contains(it.$2)).toList();
+    final visible = items.where((it) => !hiddenTitles.contains(it.$2)).toList();
     // 手动 2×2 布局：避免 GridView 嵌在滚动容器里 shrinkWrap 测高不准、撑出空隙
     Widget tile((String, String, String, Color) it, {VoidCallback? onTap}) =>
         GestureDetector(
@@ -1073,13 +1080,14 @@ class _FeatureGrid extends StatelessWidget {
             if (i > 0) const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(
-                  child: tile(visible[i], onTap: tapFor(visible[i].$2)),
-                ),
+                Expanded(child: tile(visible[i], onTap: tapFor(visible[i].$2))),
                 if (i + 1 < visible.length) ...[
                   const SizedBox(width: 10),
                   Expanded(
-                    child: tile(visible[i + 1], onTap: tapFor(visible[i + 1].$2)),
+                    child: tile(
+                      visible[i + 1],
+                      onTap: tapFor(visible[i + 1].$2),
+                    ),
                   ),
                 ],
               ],
@@ -1179,79 +1187,89 @@ class _AdventureDiaryCardState extends State<_AdventureDiaryCard> {
         children: [
           _CardHeader(
             title: '今日冒险日记',
-            onTapAll: () => Navigator.of(context).pushNamed(
-              AppRoutes.petDiaries,
-              arguments: _petId,
-            ),
+            onTapAll: () => Navigator.of(
+              context,
+            ).pushNamed(AppRoutes.petDiaries, arguments: _petId),
           ),
           const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: _cover(diary),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            // 点击进入日记详情页（detail 接口拉完整内容）
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) =>
+                    PetDiaryDetailPage(diaryId: diary.id, initial: diary),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      diary.title.isEmpty ? '今日冒险' : diary.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: PetPage._ink,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      diary.summary.isEmpty ? '今天的故事还在路上…' : diary.summary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: PetPage._sub,
-                        height: 1.4,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        // 气泡文案可能较长：占满剩余宽度并允许换行，保证完整展示
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: (diary.bubble.isNotEmpty ||
-                                    diary.weekLabel.isNotEmpty)
-                                ? _pill(
-                                    diary.bubble.isNotEmpty
-                                        ? diary.bubble
-                                        : diary.weekLabel,
-                                    PetPage._tagBg,
-                                    PetPage._pinkText,
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          diary.timeLabel,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFFC0B5B9),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: _cover(diary),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        diary.title.isEmpty ? '今日冒险' : diary.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: PetPage._ink,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        diary.summary.isEmpty ? '今天的故事还在路上…' : diary.summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: PetPage._sub,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          // 气泡文案可能较长：占满剩余宽度并允许换行，保证完整展示
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child:
+                                  (diary.bubble.isNotEmpty ||
+                                      diary.weekLabel.isNotEmpty)
+                                  ? _pill(
+                                      diary.bubble.isNotEmpty
+                                          ? diary.bubble
+                                          : diary.weekLabel,
+                                      PetPage._tagBg,
+                                      PetPage._pinkText,
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            diary.timeLabel,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFFC0B5B9),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1310,10 +1328,7 @@ class _HighlightsCardState extends State<_HighlightsCard> {
 
   Future<void> _load(int? petId) async {
     setState(() => _loading = true);
-    final items = await PetHighlightApi.list(
-      petId: petId,
-      pageSize: _pageSize,
-    );
+    final items = await PetHighlightApi.list(petId: petId, pageSize: _pageSize);
     if (!mounted || petId != _petId) return;
     setState(() {
       _items = items ?? const [];
@@ -1339,11 +1354,9 @@ class _HighlightsCardState extends State<_HighlightsCard> {
 
     final header = _CardHeader(
       title: '今日集锦',
-      onTapAll: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => const PetHighlightListPage(),
-        ),
-      ),
+      onTapAll: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const PetHighlightListPage())),
     );
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -1421,8 +1434,10 @@ class _HighlightItem extends StatelessWidget {
             children: [
               for (final tag in item.tags)
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: PetPage._tagBg,
                     borderRadius: BorderRadius.circular(6),
@@ -1445,24 +1460,24 @@ class _HighlightItem extends StatelessWidget {
   void _play(BuildContext context) {
     final url = item.url;
     if (url.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => MemoryVideoPlayerPage(url: url)),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => MemoryVideoPlayerPage(url: url)));
   }
 
   Widget _cover() {
     // 封面加载中 / 加载失败 / 无 thumbUrl 时用中性占位，避免把无关的本地图当封面
     Widget placeholder() => Container(
-          width: double.infinity,
-          height: 180,
-          color: const Color(0xFFEFE9EC),
-          alignment: Alignment.center,
-          child: const Icon(
-            Icons.videocam_outlined,
-            size: 32,
-            color: Color(0xFFBBAEB4),
-          ),
-        );
+      width: double.infinity,
+      height: 180,
+      color: const Color(0xFFEFE9EC),
+      alignment: Alignment.center,
+      child: const Icon(
+        Icons.videocam_outlined,
+        size: 32,
+        color: Color(0xFFBBAEB4),
+      ),
+    );
     final cover = item.thumbUrl.isEmpty
         ? placeholder()
         : Image.network(
@@ -1478,11 +1493,7 @@ class _HighlightItem extends StatelessWidget {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            width: double.infinity,
-            height: 180,
-            child: cover,
-          ),
+          child: SizedBox(width: double.infinity, height: 180, child: cover),
         ),
         // 居中播放按钮
         Positioned.fill(
@@ -1595,6 +1606,157 @@ class _AiBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 宠物页「实时画面」卡：取当前家庭里的设备（优先在线设备），
+/// 内嵌设备详情页同款 16:9 直播画面；没有设备时整卡隐藏。
+class _RealtimeCameraCard extends StatefulWidget {
+  const _RealtimeCameraCard();
+
+  @override
+  State<_RealtimeCameraCard> createState() => _RealtimeCameraCardState();
+}
+
+class _RealtimeCameraCardState extends State<_RealtimeCameraCard> {
+  FamilyState? _family;
+  List<HomeDevice> _devices = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      _family = context.read<FamilyState>()..addListener(_onFamilyChanged);
+      if (!_family!.loaded) await _family!.load();
+      if (mounted) await _loadDevices();
+    });
+  }
+
+  @override
+  void dispose() {
+    _family?.removeListener(_onFamilyChanged);
+    super.dispose();
+  }
+
+  /// 家庭信息就绪/变更后重新拉设备列表
+  void _onFamilyChanged() {
+    if (!mounted) return;
+    _loadDevices();
+  }
+
+  Future<void> _loadDevices() async {
+    final homeId = _family?.home?.id ?? 0;
+    if (homeId <= 0) {
+      if (mounted && _devices.isNotEmpty) setState(() => _devices = const []);
+      return;
+    }
+    final res = await DeviceService.getDeviceList(homeId: homeId);
+    if (!mounted || !res.isSuccess) return;
+    setState(() => _devices = res.devices);
+  }
+
+  /// 只展示在线设备；全部离线（无可用画面）时整块不显示
+  HomeDevice? get _device {
+    for (final d in _devices) {
+      if (d.isOnline) return d;
+    }
+    return null;
+  }
+
+  Future<void> _openDetail(HomeDevice d) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            DeviceDetailPage(homeDeviceId: d.id, initialTitle: d.displayName),
+      ),
+    );
+    if (!mounted) return;
+    // 返回后刷新在线状态，避免卡片仍显示离线/在线旧状态
+    await _loadDevices();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final device = _device;
+    if (device == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text(
+                  '实时画面',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: PetPage._ink,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE7F2E7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.circle, size: 6, color: Color(0xFF4E9B58)),
+                      SizedBox(width: 4),
+                      Text(
+                        '在线',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF4E9B58),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _openDetail(device),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '查看详情',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: PetPage._pinkText,
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        size: 16,
+                        color: PetPage._pinkText,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            DeviceStreamView(homeDeviceId: device.id, borderRadius: 14),
+          ],
+        ),
       ),
     );
   }

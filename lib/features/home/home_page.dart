@@ -280,7 +280,10 @@ class _HomePageState extends State<HomePage>
 
   /// 摘要占位是否处于「生成中」（显示转圈而不是刷新按钮）
   bool get _dailyPlaceholderLoading =>
-      !_dailyNoFamily && _dailyError == null && !_dailyEmpty;
+      _dailySummary == null &&
+      !_dailyNoFamily &&
+      _dailyError == null &&
+      !_dailyEmpty;
 
   /// 占位态右侧动作图标：未加入家庭是「前往」，其余是「刷新」
   IconData get _dailyPlaceholderAction =>
@@ -1843,30 +1846,32 @@ class _AiDailySummary extends StatelessWidget {
     );
   }
 
-  /// 空态：图标 + 主标题/副说明 + 右侧圆形动作按钮（不再把提示语拼进标题）
+  /// 爪印图标块：摘要态固定显示爪印，占位态处于「生成中」时显示转圈
+  Widget _buildIconTile({bool showLoading = false}) {
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: _iconBg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      alignment: Alignment.center,
+      child: showLoading
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: _theme),
+            )
+          : const Icon(Icons.pets, color: _theme, size: 24),
+    );
+  }
+
+  /// 空态：金色图标块 + 主标题/副说明 + 右侧圆形动作按钮
   Widget _buildPlaceholder() {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: _iconBg,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          alignment: Alignment.center,
-          child: loading
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: _theme,
-                  ),
-                )
-              : const Icon(Icons.pets, color: _theme, size: 22),
-        ),
+        _buildIconTile(showLoading: loading),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -1922,16 +1927,7 @@ class _AiDailySummary extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: _iconBg,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: const Icon(Icons.pets, color: _theme, size: 24),
-            ),
+            _buildIconTile(),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -2181,7 +2177,6 @@ class _AgentBlock extends StatelessWidget {
   const _AgentBlock({required this.activity});
 
   static const Color _ink = Color(0xFF262023);
-  static const Color _iconBg = Color(0xFF6D4A57);
   static const Color _blockBg = Color(0xFFF4F0F1);
   static const Color _muted = Color(0xFFA8A2A4);
 
@@ -2214,11 +2209,15 @@ class _AgentBlock extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: _iconBg,
+                  color: _iconColors.bg,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
-                child: Icon(_activityIcon, color: Colors.white, size: 22),
+                child: Icon(
+                  _activityIcon,
+                  color: _iconColors.fg,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -2303,6 +2302,26 @@ class _AgentBlock extends StatelessWidget {
         return Icons.lightbulb_outline;
       default:
         return Icons.insights;
+    }
+  }
+
+  /// 按活动 type 区分图标底色，白色图标：
+  /// 饮水体积=水蓝系、饮水次数=绿色系（high 比 low 更深一档），
+  /// 建议=暖橙金、洞察/其它=陶土棕。
+  ({Color bg, Color fg}) get _iconColors {
+    switch (activity.type.toLowerCase()) {
+      case 'drink_volume_low':
+        return (bg: const Color(0xFF7CC3D4), fg: Colors.white);
+      case 'drink_volume_high':
+        return (bg: const Color(0xFF4FB0C7), fg: Colors.white);
+      case 'drink_count_low':
+        return (bg: const Color(0xFF9DB48C), fg: Colors.white);
+      case 'drink_count_high':
+        return (bg: const Color(0xFF7E9267), fg: Colors.white);
+      case 'suggestion':
+        return (bg: const Color(0xFFE0A458), fg: Colors.white);
+      default:
+        return (bg: const Color(0xFFA97464), fg: Colors.white);
     }
   }
 

@@ -59,6 +59,7 @@ dependencies:
   package_info_plus: ^10.2.2 # 读取应用版本号（关于页版本信息/热更新验证标记）
   flutter_webrtc: ^1.8.0
   record: 6.1.2
+  gal: ^3.0.2
 
 # 阿里云一键登录插件：使用本地补丁版（web 兼容 + 原生 SDK 修正）。
 # 与 f-cat 共用同一份补丁，SK 与包名/签名绑定。

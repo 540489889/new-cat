@@ -3,6 +3,7 @@ import 'package:tdesign_flutter/tdesign_flutter.dart';
 
 import '../../core/memory/memory_api.dart';
 import '../../core/memory/memory_models.dart';
+import '../../core/media/gallery_saver.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/empty_view.dart';
 import 'memory_image_preview_page.dart';
@@ -30,6 +31,9 @@ class _RealMemoryPageState extends State<RealMemoryPage> {
 
   List<MemoryItem> _items = const [];
   bool _loading = true;
+
+  /// 正在保存的媒体地址（用于卡片上的保存中遮罩，同时防重复点击）
+  String? _savingUrl;
 
   @override
   void initState() {
@@ -68,6 +72,88 @@ class _RealMemoryPageState extends State<RealMemoryPage> {
     }
     setState(() => _items = _items.where((e) => e.id != item.id).toList());
     TToast.showSuccess('已删除', context: context);
+  }
+
+  /// 长按媒体：弹出「保存图片/视频到相册」操作面板
+  Future<void> _showSaveSheet(MemoryMedia media) async {
+    final isVideo = media.video;
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(ctx).pop(true),
+                child: SizedBox(
+                  height: 52,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.download_rounded,
+                        size: 18,
+                        color: RealMemoryPage._ink,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isVideo ? '保存视频到相册' : '保存图片到相册',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: RealMemoryPage._ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: Color(0xFFF0EAEC)),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(ctx).pop(false),
+                child: const SizedBox(
+                  height: 52,
+                  child: Center(
+                    child: Text(
+                      '取消',
+                      style: TextStyle(fontSize: 15, color: RealMemoryPage._sub),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed == true) await _saveMedia(media);
+  }
+
+  /// 下载并保存到相册
+  Future<void> _saveMedia(MemoryMedia media) async {
+    final url = media.url.trim();
+    if (url.isEmpty || _savingUrl != null) return;
+    setState(() => _savingUrl = url);
+    final res = media.video
+        ? await GallerySaver.saveVideoUrl(url)
+        : await GallerySaver.saveImageUrl(url);
+    if (!mounted) return;
+    setState(() => _savingUrl = null);
+    if (res.success) {
+      TToast.showSuccess('已保存到相册', context: context);
+    } else {
+      TToast.showText(res.message, context: context);
+    }
   }
 
   /// 按类型筛选：一条回忆里只要含对应的媒体类型就算命中
@@ -383,6 +469,7 @@ class _RealMemoryPageState extends State<RealMemoryPage> {
     // 视频优先显示封面；没有封面就用压暗的占位块 + 播放标
     final isVideo = media.video;
     final imageUrl = isVideo ? (media.cover ?? '') : media.url;
+    final saving = _savingUrl == media.url.trim();
     return AspectRatio(
       aspectRatio: 1,
       child: ClipRRect(
@@ -408,6 +495,8 @@ class _RealMemoryPageState extends State<RealMemoryPage> {
               ),
             );
           },
+          // 长按保存图片/视频到相册
+          onLongPress: () => _showSaveSheet(media),
           child: Stack(
             fit: StackFit.expand,
             alignment: Alignment.center,
@@ -435,6 +524,19 @@ class _RealMemoryPageState extends State<RealMemoryPage> {
                     child: const Icon(
                       Icons.play_arrow_rounded,
                       size: 20,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              if (saving)
+                Container(
+                  color: const Color(0x66000000),
+                  alignment: Alignment.center,
+                  child: const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
                       color: Colors.white,
                     ),
                   ),

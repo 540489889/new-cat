@@ -1136,10 +1136,11 @@ class _GeneralList extends StatelessWidget {
               onTap: () =>
                   Navigator.of(context).pushNamed(AppRoutes.service)),
           Container(height: 1, color: SettingsPage._divider),
-          row(png('assets/images/icon/m-d6.png'), '投诉建议',
-              onTap: () =>
-                  Navigator.of(context).pushNamed(AppRoutes.feedback)),
-          Container(height: 1, color: SettingsPage._divider),
+          // 投诉建议入口暂时隐藏（需要恢复时取消注释即可）
+          // row(png('assets/images/icon/m-d6.png'), '投诉建议',
+          //     onTap: () =>
+          //         Navigator.of(context).pushNamed(AppRoutes.feedback)),
+          // Container(height: 1, color: SettingsPage._divider),
           row(icon(Icons.notifications_active_outlined), '消息设置',
               onTap: () =>
                   Navigator.of(context).pushNamed(AppRoutes.noticeSettings)),
